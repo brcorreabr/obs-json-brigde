@@ -38,15 +38,34 @@ node --version
 O último comando deve mostrar `v26.15.0`. Sem o nvm, instale o Node 26.15.0 pelo
 instalador oficial em <https://nodejs.org>.
 
-### 2. Baixar as dependências
+### 2. Clonar o repositório e baixar as dependências
+
+Instale o [Git](https://git-scm.com/download/win) se ainda não tiver. Depois,
+abra o terminal na pasta onde quer guardar o projeto (ex.: `D:\projetos`) e
+clone o repositório:
 
 ```powershell
-cd D:\trabalho\aplicacoes_pessoais\websocket-obs
+git clone https://github.com/brcorreabr/obs-json-brigde.git
 ```
+
+Entre na pasta criada:
+
+```powershell
+cd obs-json-brigde
+```
+
+E instale as dependências:
 
 ```powershell
 npm install
 ```
+
+A pasta `media/`, com os vídeos de fundo das zonas, já vem no repositório. Sem
+o Git, dá para baixar o ZIP em **Code > Download ZIP** na página do
+[repositório](https://github.com/brcorreabr/obs-json-brigde), extrair e rodar o
+`npm install` dentro da pasta extraída.
+
+Para atualizar depois, rode `git pull` dentro da pasta do projeto.
 
 ### 3. Ativar o WebSocket no OBS
 
@@ -233,7 +252,7 @@ loop de 16 s). O `.env.example` já aponta para eles:
 
 ```env
 OBS_ZONA_PASTA=/media
-# a bridge completa: <pasta do projeto>/media, ex.: D:/trabalho/aplicacoes_pessoais/websocket-obs/media
+# a bridge completa: <pasta do projeto>/media, ex.: D:/projetos/obs-json-brigde/media
 ```
 
 `/media`, `media` e `./media` dão o mesmo resultado. Um caminho absoluto
