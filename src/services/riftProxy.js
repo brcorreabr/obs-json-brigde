@@ -7,6 +7,8 @@ import { FORGE_HTML, DROP_HTML } from './forgePage.js';
 import { LIVE_TOTALS_HTML } from './liveTotalsPage.js';
 import { DUEL_HTML } from './duelPage.js';
 import { TOP_FORGES_HTML, TOP_DROPS_HTML } from './topForgesPage.js';
+import { SPOTIFY_HTML } from './spotifyPage.js';
+import { spotifyData, spotifyLoginUrl, finishSpotifyLogin } from './spotifyService.js';
 import { fetchRiftProfile } from './jsonService.js';
 import { abbreviateNumber } from '../utils/format.js';
 import { getPlayer, savePlayer, listPlayers } from './playerStore.js';
@@ -20,6 +22,7 @@ const DUEL_PATH = '/__bridge/duelo';
 const DROP_PATH = '/__bridge/drops';
 const TOP_FORGES_PATH = '/__bridge/top-forjas';
 const TOP_DROPS_PATH = '/__bridge/top-drops';
+const SPOTIFY_PATH = '/__bridge/spotify';
 const FORGE_HISTORY = 20;
 const FORWARD_REQUEST_HEADERS = ['accept', 'content-type', 'authorization', 'x-overlay-key', 'x-overlay-session'];
 const STATE_PATH = /^\/api\/overlay\/([^/]+)\/state$/;
@@ -257,7 +260,14 @@ function topForgesData() {
 }
 
 function topDropsData() {
-  return { startedAt: liveDrops.startedAt, total: liveDrops.drops.length, players: topByPlayer(liveDrops.drops) };
+  const normal = liveDrops.drops.filter((d) => !d.raid);
+  const raid = liveDrops.drops.filter((d) => d.raid);
+  return {
+    startedAt: liveDrops.startedAt,
+    total: normal.length,
+    players: topByPlayer(normal),
+    raid: { total: raid.length, players: topByPlayer(raid) },
+  };
 }
 
 const forgeTotals = () => {
@@ -323,9 +333,10 @@ function top10Data() {
   if (!latest) return { status: 'waiting', players: [], forges, duels };
   const age = Date.now() - latest.at;
   if (age > config.riftProxy.staleAfterMs || !latest.state.live) return { status: 'offline', players: [], forges, duels };
+  const rawFc = (p) => Number(p.power ?? fcCache.get(String(p.name).toLowerCase())?.power) || 0;
   const players = (Array.isArray(latest.state.players) ? latest.state.players : [])
     .filter((p) => p?.name)
-    .sort((a, b) => (b.level ?? 0) - (a.level ?? 0))
+    .sort((a, b) => rawFc(b) - rawFc(a) || (Number(b.level) || 0) - (Number(a.level) || 0))
     .map((p) => {
       const left = Math.max(0, Number(p.reviveIn) || 0) - age / 1000;
       return {
@@ -342,7 +353,7 @@ function top10Data() {
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const SESSION_PATH = /^\/api\/overlay\/[^/]+\/session$/;
+const OVERLAY_POST_PATH = /^\/api\/overlay\/[^/]+\/(session|commands|presence|contribution|battle|raid|raid-arrived|report)$/;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -371,7 +382,7 @@ function readBody(req) {
 
 function isApiMethodAllowed(method, path) {
   if (method === 'GET' || method === 'HEAD') return true;
-  return method === 'POST' && SESSION_PATH.test(path);
+  return method === 'POST' && OVERLAY_POST_PATH.test(path);
 }
 
 function send(res, status, contentType, body) {
@@ -435,6 +446,34 @@ async function proxySite(req, res, url) {
   send(res, upstream.status, contentType, req.method === 'HEAD' ? undefined : body);
 }
 
+const isLoopbackAddress = (address = '') => /^(127\.|::1$|::ffff:127\.)/.test(address);
+
+function spotifyMessage(text) {
+  const safe = text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  return `<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><title>Spotify</title><body style="font-family:sans-serif;padding:40px"><p>${safe}</p></body></html>`;
+}
+
+async function handleSpotify(req, res, url) {
+  if (url.pathname === SPOTIFY_PATH) return send(res, 200, 'text/html; charset=utf-8', SPOTIFY_HTML);
+  if (url.pathname === `${SPOTIFY_PATH}.json`) {
+    return send(res, 200, 'application/json; charset=utf-8', JSON.stringify(spotifyData()));
+  }
+  const isLogin = url.pathname === `${SPOTIFY_PATH}/login`;
+  const isCallback = url.pathname === `${SPOTIFY_PATH}/callback`;
+  if (!isLogin && !isCallback) return send(res, 404, 'text/plain', 'Not Found');
+  if (!isLoopbackAddress(req.socket.remoteAddress)) return send(res, 403, 'text/plain', 'Forbidden');
+  if (isLogin) {
+    res.writeHead(302, { Location: spotifyLoginUrl(), 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  try {
+    await finishSpotifyLogin(url.searchParams);
+    send(res, 200, 'text/html; charset=utf-8', spotifyMessage('Spotify conectado. Pode fechar esta aba.'));
+  } catch (error) {
+    send(res, 400, 'text/html; charset=utf-8', spotifyMessage(`Não deu certo: ${error.message}`));
+  }
+}
+
 export function startRiftProxy() {
   const { host, port, allowedHosts, publicHost, isLoopback } = config.riftProxy;
   const server = http.createServer(async (req, res) => {
@@ -474,6 +513,8 @@ export function startRiftProxy() {
         send(res, 200, 'text/html; charset=utf-8', DROP_HTML);
       } else if (url.pathname === `${DROP_PATH}.json`) {
         send(res, 200, 'application/json; charset=utf-8', JSON.stringify({ boot: forgeBoot, events: dropEvents }));
+      } else if (url.pathname.startsWith(SPOTIFY_PATH) && config.spotify) {
+        await handleSpotify(req, res, url);
       } else if (url.pathname === API_PREFIX ||url.pathname.startsWith(`${API_PREFIX}/`)) {
         await proxyApi(req, res, url);
       } else {

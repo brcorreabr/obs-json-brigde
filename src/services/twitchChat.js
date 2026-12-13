@@ -34,6 +34,31 @@ export function parseDropMessage(text) {
   return { title: `DROP ${title.trim()}!`, player, item: item.trim(), rarity: rarity.trim() };
 }
 
+const RAID_HEADER = /^\s*DROPS\s+DA\s+RAID!\s*/i;
+const RAID_ITEM = /^(\S+)\s+dropou\s+(.+?)\s*\(([^)]+)\)$/i;
+// Só essas raridades de drop de raid são contabilizadas; o resto é ignorado.
+const RAID_RARITIES = new Set(['epico', 'imortal', 'arcano', 'celestial']);
+const rarityKey = (rarity) => String(rarity || '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase();
+export const isCountedRaidDrop = (drop) => RAID_RARITIES.has(rarityKey(drop.rarity));
+
+// "DROPS DA RAID! a dropou X (R) | b dropou Y (R) | ..." — o bot quebra em várias
+// mensagens e as continuações vêm sem o cabeçalho, só com os itens separados por "|".
+export function parseRaidDrops(text) {
+  const raw = String(text).trim();
+  const hasHeader = RAID_HEADER.test(raw);
+  if (!hasHeader && /^DROP\S*\s+[^!]*!/i.test(raw)) return null;
+  const segments = raw.replace(RAID_HEADER, '').split(/\s*\|\s*/).filter(Boolean);
+  if (!segments.length) return null;
+  const drops = [];
+  for (const segment of segments) {
+    const match = segment.trim().match(RAID_ITEM);
+    if (!match) return null;
+    const [, player, item, rarity] = match;
+    drops.push({ title: 'DROP DA RAID!', player, item: item.trim(), rarity: rarity.trim(), raid: true });
+  }
+  return drops;
+}
+
 function parsePrivmsg(line) {
   const match = line.match(/^:([^!\s]+)!\S+ PRIVMSG #\S+ :(.*)$/);
   return match ? { nick: match[1].toLowerCase(), text: match[2] } : null;
@@ -78,6 +103,13 @@ function connect(onForge) {
       .catch((error) => console.warn(`[Chat] Erro no comando: ${error?.message ?? error}`));
         }
         if (!msg || msg.nick !== botName) continue;
+        const raidDrops = parseRaidDrops(msg.text);
+        if (raidDrops) {
+          const counted = raidDrops.filter(isCountedRaidDrop);
+          console.log(`[Chat] Drops da raid: ${counted.length} de ${raidDrops.length} item(ns) contabilizados (Épico/Imortal/Arcano/Celestial).`);
+          for (const raidDrop of counted) onDrop?.(raidDrop);
+          continue;
+        }
         const drop = parseDropMessage(msg.text);
         if (drop) {
           console.log(`[Chat] ${drop.title} ${drop.player} dropou ${drop.item} (${drop.rarity})`);

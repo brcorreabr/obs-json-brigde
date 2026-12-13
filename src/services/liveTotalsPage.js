@@ -14,7 +14,6 @@ ${RS_CLEAN_FONT_FACE}
   }
   #box {
     margin: 8px; padding: 14px 20px; background: rgba(0, 0, 0, 0.6);
-    box-shadow: inset 0 0 0 3px #ffd84a, inset 0 0 0 5px #120e22;
   }
   .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .title { font-size: 28px; color: #ffd84a; letter-spacing: 1px; }
@@ -45,8 +44,8 @@ ${RS_CLEAN_FONT_FACE}
 </div>
 <script>
   const COLORS = {
-    comum: '#c9cbe8', incomum: '#5ee07a', raro: '#5b8cff', epico: '#b45cff', lendario: '#ffb52e',
-    evento: '#ff6a1a', imortal: '#ff3348', arcano: '#ff3399', celestial: '#a8dcff',
+    comum: '#c9c5d8', incomum: '#6be08a', raro: '#58a8ff', epico: '#c77dff', lendario: '#ffb62e',
+    evento: '#ff7a1a', imortal: '#ff2d3d', arcano: '#eb34b1', celestial: '#8fd3ff',
   };
   const MEDALS = ['1º', '2º', '3º'];
   const $ = (id) => document.getElementById(id);

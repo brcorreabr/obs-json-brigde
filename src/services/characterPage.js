@@ -23,7 +23,6 @@ ${RS_CLEAN_FONT_FACE}
   }
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; opacity: 0; transition: opacity 500ms ease; pointer-events: none; }
   iframe.on { opacity: 1; }
-  .frame { position: fixed; inset: 0; box-shadow: inset 0 0 0 4px #3a2f5e, inset 0 0 0 6px #120e22; pointer-events: none; z-index: 3; }
   .txt { position: fixed; left: 18px; right: 18px; text-align: center; white-space: pre; text-shadow: ${TEXT_OUTLINE}; z-index: 2; }
   #name { top: 8px; left: 18px; right: auto; width: 448px; overflow: visible; font-size: 40px; line-height: 56px; }
   #sub { top: 526px; right: auto; text-align: left; font-size: 32px; line-height: 50px; color: #ffd84a; }
@@ -38,7 +37,7 @@ ${RS_CLEAN_FONT_FACE}
   #items { position: fixed; top: 72px; left: 462px; width: 288px; height: 448px; display: flex; flex-direction: column; justify-content: space-between; z-index: 2; }
   .eqslot { display: flex; align-items: center; gap: 8px; visibility: hidden; }
   .eqslot.has { visibility: visible; }
-  .eqslot canvas { flex: none; box-sizing: border-box; width: 80px; height: 80px; image-rendering: pixelated; border: 3px solid #3a2f5e; border-radius: 6px; background: rgba(0, 0, 0, 0.5); }
+  .eqslot canvas { flex: none; box-sizing: border-box; width: 80px; height: 80px; image-rendering: pixelated; border: 3px solid #ffd84a; border-radius: 6px; background: rgba(0, 0, 0, 0.5); }
   .eqslot div { min-width: 0; text-shadow: ${TEXT_OUTLINE}; }
   .eqslot div { flex: 1; }
   .eqslot b { display: block; white-space: nowrap; overflow: visible; width: 100%; transform-origin: left center; font-weight: 700; font-size: 24px; line-height: 30px; }
@@ -53,7 +52,6 @@ ${RS_CLEAN_FONT_FACE}
 <div class="txt" id="stats"></div>
 <div id="items"></div>
 <div id="forge"><div id="forgeLabel">ÚLTIMA FORJA</div><div id="forgeItem"></div><div id="forgeRarity"></div><div id="forgeInputs"></div></div>
-<div class="frame"></div>
 <script>
   const FRAME_CSS = ${JSON.stringify(FRAME_CSS)};
   const POLL_MS = 1000;
@@ -131,8 +129,8 @@ ${RS_CLEAN_FONT_FACE}
   }
 
   const TIER_COLORS = {
-    comum: '#c9cbe8', incomum: '#5ee07a', raro: '#5b8cff', epico: '#b45cff', lendario: '#ffb52e',
-    evento: '#ff6a1a', imortal: '#ff3348', arcano: '#ff3399', celestial: '#a8dcff',
+    comum: '#c9c5d8', incomum: '#6be08a', raro: '#58a8ff', epico: '#c77dff', lendario: '#ffb62e',
+    evento: '#ff7a1a', imortal: '#ff2d3d', arcano: '#eb34b1', celestial: '#8fd3ff',
   };
 
   function setForge(forge) {

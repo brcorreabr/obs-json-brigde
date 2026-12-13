@@ -102,7 +102,7 @@ const CHARACTER_CSS = [
   'html, body, body * { background: transparent !important; background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; clip-path: none !important; }',
   'html, body { margin: 0 !important; overflow: hidden !important; }',
   'body * { visibility: hidden !important; }',
-  'html:root { height: 100vh !important; box-sizing: border-box; background: linear-gradient(180deg, #1f1638 0%, #2c2050 40%, #3d2c6a 66%, #19132e 66.5%, #120e22 85%, #0c0918 100%) !important; box-shadow: inset 0 0 0 4px #3a2f5e, inset 0 0 0 6px #120e22 !important; }',
+  'html:root { height: 100vh !important; box-sizing: border-box; background: linear-gradient(180deg, #1f1638 0%, #2c2050 40%, #3d2c6a 66%, #19132e 66.5%, #120e22 85%, #0c0918 100%) !important; }',
   'canvas[width="224"] { visibility: visible !important; position: fixed !important; top: 72px !important; left: 0 !important; right: 0 !important; bottom: auto !important; margin: 0 auto !important; width: 448px !important; height: 448px !important; z-index: 2147483646 !important; }',
   `body::before, body::after, html::after { visibility: visible !important; position: fixed; left: 0; right: 0; text-align: center; color: #fff; font-family: "RS Clean", Silkscreen, ui-monospace, Consolas, monospace; white-space: pre; font-weight: 700; z-index: 2147483647; text-shadow: ${TEXT_OUTLINE}; }`,
   'body::before { top: 8px; font-size: 40px; line-height: 56px; }',
@@ -167,6 +167,17 @@ config.obs.topForgesSource = topPageSource('OBS_FONTE_TOP_FORJAS', '/__bridge/to
 config.obs.topDropsSource = topPageSource('OBS_FONTE_TOP_DROPS', '/__bridge/top-drops');
 config.obs.duelSource = topPageSource('OBS_FONTE_DUELO', '/__bridge/duelo', 520, 250);
 config.obs.liveTotalsSource = topPageSource('OBS_FONTE_FORJAS_LIVE', '/__bridge/forjas-live', 480, 360);
+config.obs.spotifySource = topPageSource('OBS_FONTE_SPOTIFY', '/__bridge/spotify', 600, 160);
+
+const spotifyClientId = process.env.SPOTIFY_CLIENT_ID?.trim();
+config.spotify = spotifyClientId && config.riftProxy
+  ? {
+      clientId: spotifyClientId,
+      redirectUri: `http://127.0.0.1:${config.riftProxy.port}/__bridge/spotify/callback`,
+      loginUrl: `http://127.0.0.1:${config.riftProxy.port}/__bridge/spotify/login`,
+      intervalMs: Math.max(2000, Number(process.env.SPOTIFY_INTERVALO_MS) || 5000),
+    }
+  : null;
 
 const twitchChannel = (process.env.TWITCH_CANAL?.trim() || config.riftstream?.channel || '')
   .replace(/^#/, '').toLowerCase();
@@ -187,6 +198,32 @@ config.autoChat = autoAccounts.length
       message: process.env.TWITCH_AUTO_MENSAGEM?.trim() || '$jogar',
       intervalMs: Math.max(1, Number(process.env.TWITCH_AUTO_INTERVALO_MIN) || 60) * 60000,
       staggerMs: Math.max(0, Number(process.env.TWITCH_AUTO_ATRASO_S) || 5) * 1000,
+    }
+  : null;
+
+const discordToken = process.env.DISCORD_BOT_TOKEN?.trim().replace(/^Bot\s+/i, '');
+config.discordRaid = discordToken
+  ? {
+      token: discordToken,
+      channelId: process.env.DISCORD_RAID_CANAL_ID?.trim() || '',
+      message: process.env.DISCORD_RAID_MENSAGEM?.trim()
+        || 'Raid do RiftStream iniciada $raid {codigo} na live https://www.twitch.tv/{canal}',
+    }
+  : null;
+
+const notifSetting = process.env.DISCORD_NOTIF_CANAIS?.trim() ?? 'eventos,chat-geral';
+const notifChannels = /^(off|0|false|nao|não)$/i.test(notifSetting)
+  ? []
+  : notifSetting.split(',').map((name) => name.trim().replace(/^#/, '').toLowerCase()).filter(Boolean);
+config.discordNotifications = notifChannels.length
+  ? {
+      channels: notifChannels,
+      logFile: resolveProjectPath(process.env.DISCORD_NOTIF_LOG) || resolveProjectPath('logs/discord-notificacoes.log'),
+      intervalMs: 2000,
+      cocoonMessage: process.env.DISCORD_CASULO_AVISO?.trim()
+        || '',
+      raidMessage: process.env.DISCORD_RAID_MENSAGEM?.trim()
+        || '',
     }
   : null;
 
@@ -268,6 +305,7 @@ if (config.obs.dropSource && !config.obs.sceneName) {
 for (const [envName, source] of [
   ['OBS_FONTE_TOP_FORJAS', config.obs.topForgesSource], ['OBS_FONTE_TOP_DROPS', config.obs.topDropsSource],
   ['OBS_FONTE_DUELO', config.obs.duelSource], ['OBS_FONTE_FORJAS_LIVE', config.obs.liveTotalsSource],
+  ['OBS_FONTE_SPOTIFY', config.obs.spotifySource],
 ]) {
   if (process.env[envName] && !source) {
     console.error(`Erro Crítico: ${envName} exige o proxy ligado (RIFTSTREAM_PROXY_PORT e JSON_SOURCE_URL do overlay RiftStream)`);
@@ -279,8 +317,28 @@ for (const [envName, source] of [
   }
 }
 
+if (process.env.SPOTIFY_CLIENT_ID?.trim() && !config.spotify) {
+  console.error('Erro Crítico: SPOTIFY_CLIENT_ID exige o proxy ligado (RIFTSTREAM_PROXY_PORT e JSON_SOURCE_URL do overlay RiftStream)');
+  process.exit(1);
+}
+
+if (config.obs.spotifySource && !config.spotify) {
+  console.error('Erro Crítico: OBS_FONTE_SPOTIFY exige SPOTIFY_CLIENT_ID');
+  process.exit(1);
+}
+
 if (config.obs.forgeSource && !config.twitchChat) {
   console.error('Erro Crítico: OBS_FONTE_FORJA exige TWITCH_CANAL (ou o canal no link do overlay RiftStream)');
+  process.exit(1);
+}
+
+if (config.discordRaid && !/^\d+$/.test(config.discordRaid.channelId)) {
+  console.error('Erro Crítico: DISCORD_BOT_TOKEN exige DISCORD_RAID_CANAL_ID com o ID numérico do canal de avisos de raid');
+  process.exit(1);
+}
+
+if (config.discordRaid && (!config.autoChat || !config.twitchChat)) {
+  console.error('Erro Crítico: DISCORD_BOT_TOKEN exige TWITCH_AUTO_TOKENS (a 1ª conta envia o aviso) e TWITCH_CANAL');
   process.exit(1);
 }
 

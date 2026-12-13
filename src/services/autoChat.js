@@ -171,6 +171,14 @@ export async function startAutoChat() {
   schedule(delay);
 }
 
+export async function sendFromFirstAccount(text) {
+  const { channel } = config.twitchChat;
+  if (!state.accounts.length) await loadState();
+  const { token, login } = await ensureAccount(0);
+  await sendWithAccount(token, login, channel, text);
+  return { login, channel };
+}
+
 export function stopAutoChat() {
   stopped = true;
   clearTimeout(timer);

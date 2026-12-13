@@ -130,11 +130,33 @@ A cada conexão (inclusive depois de reabrir o OBS), a bridge:
 | `OBS_FONTE_TOP_FORJAS` / `OBS_FONTE_TOP_DROPS` | rankings da live | navegador 560x360 |
 | `OBS_FONTE_FORJAS_LIVE` | totais de forja da live | navegador 480x360 |
 | `OBS_FONTE_DUELO` | duelos do chat | navegador 520x250 |
+| `OBS_FONTE_SPOTIFY` | música tocando no Spotify, com capa | navegador 600x160 |
 | `OBS_ZONA_PREFIXO` | um vídeo de fundo por zona | mídia |
 
 As páginas de navegador (exceto `OBS_FONTE_RIFT` e `OBS_FONTE_PERSONAGEM`) são
 servidas pelo proxy local e exigem `RIFTSTREAM_PROXY_PORT`. Posição e escala
 ficam por sua conta: depois que a fonte existe, a bridge não mexe nelas.
+
+### Spotify
+
+A fonte do Spotify mostra capa, nome da música, artista e o progresso. Some
+quando nada está tocando e fica apagada quando a música está pausada.
+
+1. Entre em <https://developer.spotify.com/dashboard> e crie um app.
+2. Em **Redirect URIs**, cadastre exatamente
+   `http://127.0.0.1:<RIFTSTREAM_PROXY_PORT>/__bridge/spotify/callback`
+   (o Spotify só aceita `127.0.0.1`, não `localhost`).
+3. Em **APIs used**, marque **Web API** e salve.
+4. Copie o **Client ID** para `SPOTIFY_CLIENT_ID` no `.env` e defina
+   `OBS_FONTE_SPOTIFY=fonte-spotify`. O Client Secret não é usado.
+5. Inicie a bridge e abra, no navegador do mesmo PC,
+   `http://127.0.0.1:<RIFTSTREAM_PROXY_PORT>/__bridge/spotify/login`. Autorize
+   e feche a aba.
+
+O login fica salvo em `data/spotify-token.json`; só é preciso repetir o passo 5
+se você revogar o acesso ou apagar esse arquivo. Apps em modo de
+desenvolvimento só funcionam para contas cadastradas em **User Management** no
+painel do app (a sua já entra como dona).
 
 ### Cenas de fontes
 
@@ -241,6 +263,74 @@ abririam duas sessões no RiftStream, que aceita só uma por key.
   trocar os tokens no `.env` descarta os gravados daquela conta. Sem refresh
   token, um token expirado gera aviso no log e a conta é pulada.
 
+## Aviso de raid do Discord no chat
+
+Quando o RiftStream Bot avisa uma raid no Discord ("... chamou a raid na live de
+X ... digite $raid 51616 no chat da live"), a bridge manda no chat de
+`TWITCH_CANAL`, pela 1ª conta de `TWITCH_AUTO_TOKENS`:
+
+```
+Raid do RiftStream iniciada $raid 51616 na live https://www.twitch.tv/x
+```
+
+Cada código de raid é anunciado uma vez por execução. O código e o canal ficam no
+cartão (embed) da mensagem, que só um bot consegue ler; a notificação do Windows
+mostra apenas o texto de cima ("UM CASULO SE ROMPEU!") e não serve. O bot precisa
+enxergar o canal `#eventos` do RiftStream de um destes jeitos:
+
+- **Bot no servidor do RiftStream:** peça aos administradores para adicionar o seu
+  bot (passos 3 e 4, com o link de convite enviado a eles) com acesso de leitura ao
+  `#eventos`. Pule os passos 1 e 2.
+- **Seguir o canal:** se os administradores transformarem o `#eventos` em canal de
+  anúncios, siga os passos 1 e 2.
+
+1. Crie um servidor seu no Discord (pode ser só você nele).
+2. No `#eventos` do RiftStream, clique em **Seguir** e escolha um canal do seu
+   servidor. Esse botão só aparece em canais de anúncios.
+3. Em <https://discord.com/developers/applications>, crie uma aplicação, abra
+   **Bot**, gere o token e ligue **Message Content Intent**.
+4. Em **OAuth2 → URL Generator**, marque o escopo `bot` e as permissões
+   *View Channels* e *Read Message History*; abra o link e adicione o bot ao seu
+   servidor.
+5. No Discord, ative **Configurações → Avançado → Modo desenvolvedor**, clique com
+   o botão direito no canal que recebe os avisos e use **Copiar ID do canal**.
+6. No `.env`:
+
+```env
+DISCORD_BOT_TOKEN=token_do_seu_bot
+DISCORD_RAID_CANAL_ID=id_do_canal
+# opcional; {codigo} e {canal} são trocados pelo código e pela live da raid
+DISCORD_RAID_MENSAGEM=Raid do RiftStream iniciada $raid {codigo} na live https://www.twitch.tv/{canal}
+```
+
+Reinicie a bridge; o log mostra `[Discord Raid] Conectado como ...`.
+
+### Log das notificações do Discord (Windows)
+
+Sem bot, a bridge lê as notificações do Discord no Windows e grava em
+`logs/discord-notificacoes.log` as que vêm dos canais `eventos` e `chat-geral`
+(autor, canal e texto). Em dois casos a primeira conta de `TWITCH_AUTO_TOKENS`
+também avisa no chat, e o envio fica registrado no log:
+
+- "UM CASULO SE ROMPEU!": texto em `DISCORD_CASULO_AVISO`, no máximo 1 vez por minuto;
+- raid com `$raid <código>` e "na live de <canal>": texto em `DISCORD_RAID_MENSAGEM`,
+  uma vez por código.
+
+A notificação traz só o texto de
+cima da mensagem; o cartão com o `$raid` não aparece nela.
+
+Para funcionar: o app do Discord para desktop aberto no PC (pode ficar minimizado
+ou na bandeja; o Discord no navegador não serve), notificações do Windows ligadas, sem "Não perturbe", e os canais com
+**Configurações de notificação → Todas as mensagens**. A notificação só é gerada
+quando a janela do Discord não está em foco.
+
+```env
+# opcional; padrão eventos,chat-geral; off desliga
+DISCORD_NOTIF_CANAIS=eventos,chat-geral
+DISCORD_NOTIF_LOG=logs/discord-notificacoes.log
+DISCORD_CASULO_AVISO=UM CASULO SE ROMPEU no Discord da RiftStream! Corre lá pro evento!
+```
+
 ## Vídeos de fundo das zonas
 
 A bridge cria uma fonte de mídia `<prefixo>-<zona>` por zona (ruinas, cavernas,
@@ -290,7 +380,6 @@ src/
   services/characterRotator.js  rotação do personagem do top 10
   services/*Page.js             páginas servidas às fontes de navegador
   index.js                      ponto de entrada
-tools/fundos/                   gerador dos vídeos de fundo
 media/                          vídeos de fundo
 data/                           dados gerados em execução (não versionar)
 ```
