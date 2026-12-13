@@ -140,6 +140,7 @@ class OBSService {
       [config.obs.topDropsSource, config.obs.dropGroup, 'drop'],
       [config.obs.liveTotalsSource, config.obs.forgeGroup, 'forja'],
       [config.obs.duelSource, null, 'duelo'],
+      [config.obs.spotifySource, null, 'spotify'],
     ];
     for (const [source, group, label] of pages) {
       if (!source) continue;

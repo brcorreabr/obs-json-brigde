@@ -17,7 +17,6 @@ ${RS_CLEAN_FONT_FACE}
     box-sizing: border-box; width: 100vw; height: 100vh; padding: 14px 18px 12px;
     display: flex; flex-direction: column;
     background: rgba(0, 0, 0, 0.6);
-    box-shadow: inset 0 0 0 4px #3a2f5e, inset 0 0 0 6px #120e22;
   }
   .title { position: relative; display: flex; justify-content: center; align-items: center; margin-bottom: 8px; }
   .title h1 { margin: 0; font-size: 32px; color: #ffd84a; letter-spacing: 1px; text-align: center; }
@@ -33,11 +32,11 @@ ${RS_CLEAN_FONT_FACE}
   .classes.off { visibility: hidden; }
   .wins { color: #4ade5a; text-align: center; }
   .losses { color: #ff4a4a; text-align: center; }
-  .head { font-size: 16px; color: #9d92d6; padding-bottom: 6px; border-bottom: 2px solid #3a2f5e; }
+  .head { font-size: 16px; color: #9d92d6; padding-bottom: 6px; border-bottom: 2px solid #ffd84a; }
   .rows { position: relative; flex: 1; overflow: hidden; margin-top: 4px; }
   .list { position: absolute; inset: 0; display: flex; flex-direction: column; }
   .row {
-    flex: 1; font-size: 23px; white-space: nowrap;
+    flex: 1 1 0; min-height: 0; font-size: 23px; line-height: 1.1; white-space: nowrap;
     transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .45s;
     transition-delay: calc(160ms + var(--i) * 35ms);
   }
@@ -53,7 +52,7 @@ ${RS_CLEAN_FONT_FACE}
   .fc { color: #ffd84a; }
   .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; color: #cfc6ff; z-index: 1; }
   .msg[hidden] { display: none; }
-  .forges { margin-top: 8px; padding-top: 8px; border-top: 2px solid #3a2f5e; text-align: center; }
+  .forges { margin-top: 8px; padding-top: 8px; border-top: 2px solid #ffd84a; text-align: center; }
   .forges .total { font-size: 20px; color: #ffd84a; }
   .forges .tiers { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: 17px; margin-top: 3px; }
   .forges .tiers:empty { display: none; }
@@ -70,7 +69,7 @@ ${RS_CLEAN_FONT_FACE}
 </div>
 <script>
   const PAGE_SIZE = 6;
-  const PAGE_MS = 8000;
+  const PAGE_MS = 15000;
   const POLL_MS = 2000;
   const CLASS_COLORS = { warrior: '#ff4a4a', archer: '#4ade5a', cleric: '#ffd84a' };
 
@@ -80,8 +79,8 @@ ${RS_CLEAN_FONT_FACE}
   const classesEl = document.getElementById('classes');
   const CLASS_LABELS = [['archer', 'Arqueiros'], ['cleric', 'Clérigos'], ['warrior', 'Guerreiros']];
   const TIER_COLORS = {
-    comum: '#c9cbe8', incomum: '#5ee07a', raro: '#5b8cff', epico: '#b45cff', lendario: '#ffb52e',
-    evento: '#ff6a1a', imortal: '#ff3348', arcano: '#ff3399', celestial: '#a8dcff',
+    comum: '#c9c5d8', incomum: '#6be08a', raro: '#58a8ff', epico: '#c77dff', lendario: '#ffb62e',
+    evento: '#ff7a1a', imortal: '#ff2d3d', arcano: '#eb34b1', celestial: '#8fd3ff',
   };
   const tierColor = (r) => TIER_COLORS[String(r || '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase()] || '#fff';
   const forgeTotalEl = document.getElementById('forgeTotal');
@@ -106,7 +105,7 @@ ${RS_CLEAN_FONT_FACE}
   const pageCount = () => Math.max(1, Math.ceil(players.length / PAGE_SIZE));
 
   function pageItems(p) {
-    const start = Math.max(0, Math.min(p * PAGE_SIZE, players.length - PAGE_SIZE));
+    const start = p * PAGE_SIZE;
     return players.slice(start, start + PAGE_SIZE).map((pl, i) => [start + i, pl]);
   }
 

@@ -4,6 +4,9 @@ import { obsService } from './services/obsService.js';
 import { startRiftProxy, pushForgeEvent, pushDropEvent } from './services/riftProxy.js';
 import { startTwitchChat, stopTwitchChat } from './services/twitchChat.js';
 import { startAutoChat, stopAutoChat } from './services/autoChat.js';
+import { startDiscordRaid, stopDiscordRaid } from './services/discordRaid.js';
+import { startDiscordNotifications, stopDiscordNotifications } from './services/discordNotifications.js';
+import { startSpotify, stopSpotify } from './services/spotifyService.js';
 import { startCharacterRotation, stopCharacterRotation } from './services/characterRotator.js';
 import { startDuels, stopDuels, handleDuelCommand } from './services/duelService.js';
 
@@ -29,6 +32,9 @@ async function shutdown(signal) {
   stopDuels();
   stopTwitchChat();
   stopAutoChat();
+  stopSpotify();
+  stopDiscordRaid();
+  stopDiscordNotifications();
   try {
     await obsService.disconnect();
   } finally {
@@ -65,6 +71,9 @@ async function bootstrap() {
   startTwitchChat(pushForgeEvent, config.riftProxy ? handleDuelCommand : null, pushDropEvent);
 
   startAutoChat();
+  startSpotify();
+  startDiscordRaid();
+  startDiscordNotifications();
 }
 
 bootstrap();

@@ -31,7 +31,6 @@ ${RS_CLEAN_FONT_FACE}
     position: absolute; inset: 0; box-sizing: border-box; height: ${FACE_HEIGHT}px;
     padding: 14px 22px; text-align: center; backface-visibility: hidden;
     background: rgba(0, 0, 0, 0.6);
-    box-shadow: inset 0 0 0 4px var(--tier), inset 0 0 0 6px #120e22, 0 0 28px var(--tier);
   }
   .title { font-size: 38px; line-height: 46px; color: var(--tier); letter-spacing: 2px; }
   .face.fresh .title { animation: forgePulse 1s ease-in-out infinite alternate; }
@@ -54,8 +53,8 @@ ${RS_CLEAN_FONT_FACE}
   const ROTATE_MS = 5000;
   const MAX_FORGES = 10;
   const COLORS = {
-    comum: '#c9cbe8', incomum: '#5ee07a', raro: '#5b8cff', epico: '#b45cff', lendario: '#ffb52e',
-    evento: '#ff6a1a', imortal: '#ff3348', arcano: '#ff3399', celestial: '#a8dcff',
+    comum: '#c9c5d8', incomum: '#6be08a', raro: '#58a8ff', epico: '#c77dff', lendario: '#ffb62e',
+    evento: '#ff7a1a', imortal: '#ff2d3d', arcano: '#eb34b1', celestial: '#8fd3ff',
   };
   const stage = document.getElementById('stage');
   const drum = document.getElementById('drum');
