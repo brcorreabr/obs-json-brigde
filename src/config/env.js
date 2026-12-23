@@ -323,7 +323,7 @@ config.discordNotifications = notifChannels.length
             readTimeoutMs: envNumber('DISCORD_RAID_LEITURA_S', 60, 5) * 1000,
             greeting: /^(off|0|false|nao|não)$/i.test(process.env.DISCORD_RAID_SAUDACAO?.trim() ?? '')
               ? ''
-              : process.env.DISCORD_RAID_SAUDACAO?.trim() || '{saudacao} HeyGuys',
+              : process.env.DISCORD_RAID_SAUDACAO?.trim() || '{frase}',
             // "login=texto;login2=texto": saudação própria de cada conta (as outras usam a geral).
             greetingByAccount: Object.fromEntries((process.env.DISCORD_RAID_SAUDACAO_CONTAS ?? '')
               .split(';').map((pair) => pair.split('='))
