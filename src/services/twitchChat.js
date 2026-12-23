@@ -1,4 +1,6 @@
 import { config } from '../config/env.js';
+import { recordChatMessage, recordChatClear } from './chatPanel.js';
+import { cavernaEmit } from './riftProxy.js';
 
 const IRC_URL = 'wss://irc-ws.chat.twitch.tv:443';
 const RECONNECT_MIN_MS = 2000;
@@ -12,6 +14,9 @@ let reconnectDelay = RECONNECT_MIN_MS;
 let reconnectTimer = null;
 let onCommand = null;
 let onDrop = null;
+let onFirstMessage = null;
+let onPlay = null;
+let onQuestion = null;
 
 export function parseForgeMessage(text) {
   const match = String(text).match(FORGE_PATTERN);
@@ -36,8 +41,8 @@ export function parseDropMessage(text) {
 
 const RAID_HEADER = /^\s*DROPS\s+DA\s+RAID!\s*/i;
 const RAID_ITEM = /^(\S+)\s+dropou\s+(.+?)\s*\(([^)]+)\)$/i;
-// Só essas raridades de drop de raid são contabilizadas; o resto é ignorado.
-const RAID_RARITIES = new Set(['epico', 'imortal', 'arcano', 'celestial']);
+// Só as raridades de RAID_RARIDADES (.env) são contabilizadas; o resto é ignorado.
+const RAID_RARITIES = config.tuning.raidRarities;
 const rarityKey = (rarity) => String(rarity || '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase();
 export const isCountedRaidDrop = (drop) => RAID_RARITIES.has(rarityKey(drop.rarity));
 
@@ -59,9 +64,125 @@ export function parseRaidDrops(text) {
   return drops;
 }
 
-function parsePrivmsg(line) {
-  const match = line.match(/^:([^!\s]+)!\S+ PRIVMSG #\S+ :(.*)$/);
-  return match ? { nick: match[1].toLowerCase(), text: match[2] } : null;
+// Com "CAP REQ :twitch.tv/tags" as linhas chegam como "@k=v;k=v :nick!... PRIVMSG #canal :texto".
+// "Fim da run (7-7) | Mais dano: gshiba (3.4M) | Mais dano sofrido: X (22k) | Maior DPS: gshiba (3116/s) | Mais cura: Y (1)"
+// vira os destaques da partida. Cada parte é opcional; devolve null se não for essa mensagem.
+export function parseRunHighlights(text) {
+  const parts = String(text).split('|').map((p) => p.trim());
+  const head = parts[0]?.match(/^Fim da run(?:\s*\(([^)]*)\))?/i);
+  if (!head) return null;
+  const fields = { 'mais dano': 'dano', 'mais dano sofrido': 'apanhou', 'maior dps': 'dps', 'mais cura': 'curou' };
+  const out = { run: head[1]?.trim() || '' };
+  for (const part of parts.slice(1)) {
+    const m = part.match(/^([^:]+):\s*(.+?)(?:\s*\(([^)]*)\))?$/);
+    const key = m && fields[m[1].trim().toLowerCase()];
+    if (key) out[key] = { nick: m[2].trim(), total: m[3]?.trim() || '' };
+  }
+  return out;
+}
+
+function parseTags(raw) {
+  const tags = {};
+  for (const pair of raw.split(';')) {
+    const index = pair.indexOf('=');
+    if (index > 0) tags[pair.slice(0, index)] = pair.slice(index + 1);
+  }
+  return tags;
+}
+
+// Valores de tag escapam espaço como \s, ";" como \: e "\" como \\.
+function unescapeTag(value) {
+  return String(value ?? '').replace(/\\(.)/g, (_, c) => ({ s: ' ', ':': ';', '\\': '\\', r: '', n: '' }[c] ?? c)).trim();
+}
+
+// emotes=25:0-4,12-16/1902:6-10 -> [{ id, s, e }] (posições em code points).
+function parseEmotes(raw) {
+  const list = [];
+  for (const part of String(raw || '').split('/')) {
+    const [id, ranges] = part.split(':');
+    if (!/^[\w-]+$/.test(id || '') || !ranges) continue;
+    for (const range of ranges.split(',')) {
+      const [s, e] = range.split('-').map(Number);
+      if (Number.isInteger(s) && Number.isInteger(e) && e >= s) list.push({ id, s, e });
+    }
+  }
+  return list.sort((a, b) => a.s - b.s);
+}
+
+function messageFields(tags) {
+  return {
+    color: tags.color || '',
+    id: tags.id || '',
+    userId: tags['user-id'] || '',
+    roomId: tags['room-id'] || '',
+    badges: (tags.badges || '').split(',').map((badge) => badge.split('/')[0]).filter(Boolean),
+    returning: tags['returning-chatter'] === '1',
+    emotes: parseEmotes(tags.emotes),
+  };
+}
+
+const NOTICE_TITLES = {
+  sub: 'Nova inscrição', resub: 'Reinscrição', subgift: 'Inscrição de presente', submysterygift: 'Inscrições de presente',
+  giftpaidupgrade: 'Inscrição continuada', anongiftpaidupgrade: 'Inscrição continuada', primepaidupgrade: 'Inscrição continuada',
+  raid: 'Raid', unraid: 'Raid cancelada', ritual: 'Novo no chat', bitsbadgetier: 'Nova insígnia de bits',
+  announcement: 'Anúncio', viewermilestone: 'Sequência de visualizações alcançada', communitypayforward: 'Presente retribuído',
+  standardpayforward: 'Presente retribuído', charitydonation: 'Doação para caridade', onetapgiftredeemed: 'Presente',
+};
+
+// USERNOTICE: inscrições, raids, sequência de visualizações etc. O texto do espectador (se houver) vem no final.
+export function parseUserNotice(line) {
+  const match = String(line).match(/^@(\S+) :tmi\.twitch\.tv USERNOTICE #\S+(?: :(.*))?$/);
+  if (!match) return null;
+  const tags = parseTags(match[1]);
+  const login = (tags.login || '').toLowerCase();
+  const kind = tags['msg-id'] || '';
+  const reward = Number(tags['msg-param-copoReward']) || 0;
+  return {
+    nick: login,
+    text: match[2] || '',
+    firstMsg: false,
+    displayName: unescapeTag(tags['display-name']) || login,
+    ...messageFields(tags),
+    notice: {
+      kind,
+      title: NOTICE_TITLES[kind] || 'Aviso',
+      system: unescapeTag(tags['system-msg']),
+      reward,
+      viewers: Number(tags['msg-param-viewerCount']) || 0,
+    },
+  };
+}
+
+export function parsePrivmsg(line) {
+  let rest = String(line);
+  let tags = {};
+  if (rest.startsWith('@')) {
+    const space = rest.indexOf(' ');
+    if (space < 0) return null;
+    tags = parseTags(rest.slice(1, space));
+    rest = rest.slice(space + 1);
+  }
+  const match = rest.match(/^:([^!\s]+)!\S+ PRIVMSG #\S+ :(.*)$/);
+  if (!match) return null;
+  // first-msg=1: é a primeira mensagem dessa pessoa no canal, desde sempre.
+  return {
+    nick: match[1].toLowerCase(),
+    text: match[2],
+    firstMsg: tags['first-msg'] === '1',
+    displayName: (tags['display-name'] || '').replace(/\\s/g, ' ').trim() || match[1],
+    ...messageFields(tags),
+  };
+}
+
+// CLEARMSG (mensagem apagada) e CLEARCHAT (ban, suspensão ou chat limpo).
+export function parseClear(line) {
+  const match = String(line).match(/^@(\S+) :tmi\.twitch\.tv (CLEARMSG|CLEARCHAT) #\S+(?: :(.*))?$/);
+  if (!match) return null;
+  const tags = parseTags(match[1]);
+  if (match[2] === 'CLEARMSG') return tags['target-msg-id'] ? { kind: 'delete', msgId: tags['target-msg-id'] } : null;
+  if (!match[3]) return { kind: 'clear' };
+  const duration = Number(tags['ban-duration']) || 0;
+  return { kind: duration ? 'timeout' : 'ban', login: match[3].trim().toLowerCase(), duration };
 }
 
 function scheduleReconnect(onForge) {
@@ -80,6 +201,7 @@ function connect(onForge) {
   socket = ws;
 
   ws.addEventListener('open', () => {
+    ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
     ws.send('PASS SCHMOOPIIE');
     ws.send(`NICK justinfan${Math.floor(10000 + Math.random() * 89999)}`);
     ws.send(`JOIN #${channel}`);
@@ -96,11 +218,39 @@ function connect(onForge) {
       } else if (/ RECONNECT/.test(line)) {
         ws.close();
       } else {
+        const clear = parseClear(line);
+        if (clear) { recordChatClear(clear); continue; }
+        const notice = parseUserNotice(line);
+        if (notice) {
+          recordChatMessage(notice);
+          if (notice.notice.kind === 'raid') {
+            cavernaEmit({ evento: 'raid', nome: notice.displayName, viewers: notice.notice.viewers, dur: 20 }, 'raid recebida no chat');
+          }
+          continue;
+        }
         const msg = parsePrivmsg(line);
-        if (msg && onCommand && msg.text.startsWith('!')) {
+        if (msg) recordChatMessage(msg);
+        if (msg?.firstMsg && onFirstMessage && msg.nick !== botName) {
+          Promise.resolve()
+            .then(() => onFirstMessage(msg))
+            .catch((error) => console.warn(`[Chat] Erro nas boas-vindas: ${error?.message ?? error}`));
+        }
+        if (msg && onPlay && msg.nick !== botName && /^\$jogar(\s|$)/i.test(msg.text.trim())) {
+          Promise.resolve()
+            .then(() => onPlay(msg))
+            .catch((error) => console.warn(`[Chat] Erro no aviso do $jogar: ${error?.message ?? error}`));
+        }
+        // Comando no início, ou depois das menções que a Twitch põe numa resposta ("@fulano !cmd").
+        if (msg && onCommand && /^(@\S+\s+)*!/.test(msg.text.trim())) {
     Promise.resolve()
       .then(() => onCommand(msg))
       .catch((error) => console.warn(`[Chat] Erro no comando: ${error?.message ?? error}`));
+        }
+        // Mensagens comuns (sem "!" / "$" no começo) podem ser perguntas sobre o jogo.
+        if (msg && onQuestion && msg.nick !== botName && !/^(@\S+\s+)*[!$]/.test(msg.text.trim())) {
+          Promise.resolve()
+            .then(() => onQuestion(msg))
+            .catch((error) => console.warn(`[Chat] Erro na resposta automática: ${error?.message ?? error}`));
         }
         if (!msg || msg.nick !== botName) continue;
         const raidDrops = parseRaidDrops(msg.text);
@@ -108,6 +258,15 @@ function connect(onForge) {
           const counted = raidDrops.filter(isCountedRaidDrop);
           console.log(`[Chat] Drops da raid: ${counted.length} de ${raidDrops.length} item(ns) contabilizados (Épico/Imortal/Arcano/Celestial).`);
           for (const raidDrop of counted) onDrop?.(raidDrop);
+          continue;
+        }
+        const run = parseRunHighlights(msg.text);
+        if (run) {
+          const show = (h) => (h ? `${h.nick}${h.total ? ` (${h.total})` : ''}` : '-');
+          console.log(`[Chat] Fim da run ${run.run}: dano ${show(run.dano)}, apanhou ${show(run.apanhou)}, DPS ${show(run.dps)}, cura ${show(run.curou)}`);
+          if (run.dano || run.apanhou || run.dps || run.curou) {
+            cavernaEmit({ evento: 'destaques', dano: run.dano, apanhou: run.apanhou, dps: run.dps, curou: run.curou }, `fim da run ${run.run}`);
+          }
           continue;
         }
         const drop = parseDropMessage(msg.text);
@@ -134,11 +293,14 @@ function connect(onForge) {
   });
 }
 
-export function startTwitchChat(onForge, commandHandler = null, dropHandler = null) {
+export function startTwitchChat(onForge, commandHandler = null, dropHandler = null, firstMessageHandler = null, playHandler = null, questionHandler = null) {
   if (!config.twitchChat) return;
   stopped = false;
   onCommand = commandHandler;
   onDrop = dropHandler;
+  onFirstMessage = firstMessageHandler;
+  onPlay = playHandler;
+  onQuestion = questionHandler;
   connect(onForge);
 }
 

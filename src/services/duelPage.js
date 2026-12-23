@@ -1,4 +1,5 @@
 import { RS_CLEAN_FONT_FACE, RS_CLEAN_FAMILY } from './overlayFont.js';
+import { config } from '../config/env.js';
 
 export const DUEL_HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -55,7 +56,7 @@ ${RS_CLEAN_FONT_FACE}
 </div>
 <iframe id="rift" src="/" style="position:absolute;left:-9999px;top:0;width:400px;height:300px;border:0;visibility:hidden" aria-hidden="true"></iframe>
 <script>
-  const CLASS_COLORS = { warrior: '#ff4a4a', archer: '#4ade5a', cleric: '#ffd84a' };
+  const CLASS_COLORS = ${JSON.stringify(config.tuning.classColors)};
   const FONT = ${JSON.stringify(RS_CLEAN_FAMILY)};
   const S = 4;
   const GROUND = 226;
@@ -332,7 +333,7 @@ ${RS_CLEAN_FONT_FACE}
       }
     } catch (e) {
     }
-    setTimeout(poll, 1000);
+    setTimeout(poll, ${config.tuning.poll.duel});
   }
   const fontReady = document.fonts && document.fonts.load ? document.fonts.load('700 24px ' + FONT).catch(() => {}) : Promise.resolve();
   fontReady.then(poll);

@@ -20,7 +20,7 @@ function cssString(text) {
 
 const formatNumber = (value, maxDecimals = 2) => abbreviateNumber(value, maxDecimals);
 
-const CLASS_COLORS = { warrior: '#ff4a4a', archer: '#4ade5a', cleric: '#ffd84a' };
+const CLASS_COLORS = config.tuning.classColors;
 
 export function buildCharacterText({ name, cls, fc, level, stats = {} }) {
   const crit = Number.isFinite(Number(stats.crit)) ? `${Number(stats.crit).toFixed(1)}%` : '?';

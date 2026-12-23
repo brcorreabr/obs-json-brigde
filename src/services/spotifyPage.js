@@ -1,4 +1,5 @@
 import { RS_CLEAN_FONT_FACE, RS_CLEAN_FAMILY } from './overlayFont.js';
+import { config } from '../config/env.js';
 
 export const SPOTIFY_HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -37,6 +38,7 @@ ${RS_CLEAN_FONT_FACE}
   <img id="cover" alt="">
   <div id="info">
     <div class="label" id="label">TOCANDO AGORA</div>
+    <div class="line" id="playlistname"><span></span></div>
     <div class="line" id="title"><span></span></div>
     <div class="line" id="artist"><span></span></div>
     <div id="bar"><div id="fill"></div></div>
@@ -95,6 +97,7 @@ ${RS_CLEAN_FONT_FACE}
       lastKey = key;
       setLine(document.getElementById('title'), state.title);
       setLine(document.getElementById('artist'), state.artist || state.album || '');
+      setLine(document.getElementById('playlistname'), state.playlist || '');
       if (state.cover) cover.src = state.cover; else cover.removeAttribute('src');
     }
     label.textContent = state.status === 'paused' ? 'PAUSADO' : 'TOCANDO AGORA';
@@ -118,7 +121,7 @@ ${RS_CLEAN_FONT_FACE}
         render();
       }
     } catch {}
-    setTimeout(poll, 1000);
+    setTimeout(poll, ${config.tuning.poll.spotify});
   }
 
   poll();

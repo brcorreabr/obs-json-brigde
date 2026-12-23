@@ -138,6 +138,27 @@ function pickCover(images) {
   return list.find((img) => (img.width || 0) >= 200 && (img.width || 0) <= 400)?.url || list[0]?.url || null;
 }
 
+function extractPlaylistId(contextUri) {
+  if (!contextUri || typeof contextUri !== 'string') return null;
+  const match = contextUri.match(/spotify:playlist:([a-zA-Z0-9]+)/);
+  return match ? match[1] : null;
+}
+
+async function fetchPlaylistName(playlistId) {
+  if (!playlistId) return null;
+  try {
+    const res = await fetch(`https://api.spotify.com/v1/playlists/${playlistId}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.name || null;
+  } catch {
+    return null;
+  }
+}
+
 function parsePlaying(data) {
   const item = data?.item;
   if (!item) return { status: 'idle' };
@@ -152,6 +173,7 @@ function parsePlaying(data) {
     cover: pickCover(isEpisode ? item.images || item.show?.images : item.album?.images),
     progressMs: Number(data.progress_ms) || 0,
     durationMs: Number(item.duration_ms) || 0,
+    playlistId: extractPlaylistId(data.context?.uri) || null,
   };
 }
 
@@ -191,7 +213,15 @@ async function poll() {
     } else if (!res.ok) {
       console.warn(`[Spotify] Resposta inesperada: HTTP ${res.status}`);
     } else {
-      nowPlaying = { ...parsePlaying(await res.json()), at: Date.now() };
+      const playing = { ...parsePlaying(await res.json()), at: Date.now() };
+      
+      // Busca o nome da playlist se houver um playlistId
+      if (playing.playlistId && playing.status !== 'idle') {
+        const playlistName = await fetchPlaylistName(playing.playlistId);
+        if (playlistName) playing.playlist = playlistName;
+      }
+      
+      nowPlaying = playing;
     }
   } catch (error) {
     console.warn(`[Spotify] Falha ao consultar a música atual: ${error.message}`);

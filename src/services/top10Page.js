@@ -1,4 +1,5 @@
 import { RS_CLEAN_FONT_FACE, RS_CLEAN_FAMILY } from './overlayFont.js';
+import { config } from '../config/env.js';
 
 export const TOP10_HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -70,8 +71,8 @@ ${RS_CLEAN_FONT_FACE}
 <script>
   const PAGE_SIZE = 6;
   const PAGE_MS = 15000;
-  const POLL_MS = 2000;
-  const CLASS_COLORS = { warrior: '#ff4a4a', archer: '#4ade5a', cleric: '#ffd84a' };
+  const POLL_MS = ${config.tuning.poll.top10};
+  const CLASS_COLORS = ${JSON.stringify(config.tuning.classColors)};
 
   const rowsEl = document.getElementById('rows');
   const dotsEl = document.getElementById('dots');

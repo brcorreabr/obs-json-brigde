@@ -1,4 +1,5 @@
 import { RS_CLEAN_FONT_FACE, RS_CLEAN_FAMILY } from './overlayFont.js';
+import { config } from '../config/env.js';
 
 export const LIVE_TOTALS_HTML = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -100,7 +101,7 @@ ${RS_CLEAN_FONT_FACE}
       const res = await fetch('/__bridge/forjas-live.json', { cache: 'no-store' });
       render(await res.json());
     } catch {}
-    setTimeout(poll, 2000);
+    setTimeout(poll, ${config.tuning.poll.liveTotals});
   }
   poll();
 </script>

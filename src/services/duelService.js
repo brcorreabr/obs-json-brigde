@@ -1,14 +1,16 @@
-import { fetchRiftProfile } from './jsonService.js';
-import { getPlayer, savePlayer } from './playerStore.js';
+import { config } from '../config/env.js';
+import { fetchRiftProfile, getRiftPlayerNames } from './jsonService.js';
+import { getPlayer, listPlayers, savePlayer } from './playerStore.js';
 import { setBridgeDuel } from './riftProxy.js';
+import { isAutoAccount } from './autoChat.js';
 
-const CHAT_MS = 30000;
-const RESULT_HOLD_MS = 8000;
-const QUEUE_MAX = 5;
-const PER_USER_MAX = 2;
+const {
+  maxShowMs: CHAT_MS, resultHoldMs: RESULT_HOLD_MS, queueMax: QUEUE_MAX, perUserMax: PER_USER_MAX, command: DUEL_COMMAND,
+} = config.tuning.duel;
 const LOGIN_PATTERN = /^@?([a-z0-9_]{2,25})$/i;
 
 let timer = null;
+let autoTimer = null;
 let running = false;
 let duelId = 0;
 let showing = false;
@@ -50,6 +52,66 @@ function finishCurrent() {
 }
 
 const hasStats = (p) => p && p.stats && Object.keys(p.stats).length > 0;
+
+function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// Quem pode ser sorteado: logins válidos, sem o bot do jogo, sem nossas contas
+// automáticas e sem quem estiver em "exclude". Quem está no jogo agora vem
+// primeiro; com includeSaved, quem já tem perfil salvo entra como reserva.
+function duelCandidates(exclude = [], { includeSaved = false } = {}) {
+  const skip = new Set([...exclude, config.twitchChat?.botName].filter(Boolean).map((n) => String(n).toLowerCase()));
+  const ok = (name) => LOGIN_PATTERN.test(name) && !skip.has(name.toLowerCase()) && !isAutoAccount(name);
+  const online = [...new Set(getRiftPlayerNames().filter(ok).map((n) => n.toLowerCase()))];
+  if (online.length || !includeSaved) return online;
+  return listPlayers().filter((p) => hasStats(p) && ok(String(p._id))).map((p) => String(p._id));
+}
+
+export function pickDuelOpponent(nick) {
+  return shuffled(duelCandidates([nick], { includeSaved: true }))[0] ?? null;
+}
+
+// Monta "!duelo a b" com dois jogadores diferentes que estão no jogo agora.
+export function buildAutoDuelText() {
+  const [a, b] = shuffled(duelCandidates());
+  return b ? `${DUEL_COMMAND} ${a} ${b}` : null;
+}
+
+// A conta de DUELO_AUTO_CONTA manda o comando no chat; o leitor do chat recebe a
+// mensagem de volta e o duelo entra na fila como qualquer outro pedido.
+export async function sendAutoDuel(send) {
+  if (!running) return null;
+  const text = buildAutoDuelText();
+  if (!text) {
+    console.log('[Duelo] Duelo automático pulado: menos de 2 jogadores no jogo agora.');
+    return null;
+  }
+  try {
+    await send(text);
+    console.log(`[Duelo] Duelo automático enviado: ${text}`);
+    return text;
+  } catch (error) {
+    console.warn(`[Duelo] Falha ao enviar o duelo automático: ${error?.message ?? error}`);
+    return null;
+  }
+}
+
+export function startAutoDuels(send, intervalMs) {
+  stopAutoDuels();
+  autoTimer = setInterval(() => { sendAutoDuel(send); }, intervalMs);
+  console.log(`[Duelo] Duelo automático a cada ${Math.round(intervalMs / 60000)} min.`);
+}
+
+export function stopAutoDuels() {
+  clearInterval(autoTimer);
+  autoTimer = null;
+}
 
 async function loadFighter(login) {
   const key = login.toLowerCase();
@@ -179,13 +241,25 @@ function advanceQueue() {
 
 export async function handleDuelCommand({ nick, text }) {
   const [command, ...args] = text.trim().split(/\s+/);
-  if (command.toLowerCase() !== '!duelo') return;
+  if (command.toLowerCase() !== DUEL_COMMAND) return;
   const names = args.map((arg) => arg.match(LOGIN_PATTERN)?.[1]).filter(Boolean).slice(0, 2);
-  if (names.length === 0) return;
-  const [first, second] = names.length === 2 ? names : [nick, names[0]];
+  if (args.length && names.length === 0) return;
+  if (!running) return;
+  // !duelo = quem mandou x alguém sorteado; !duelo a = quem mandou x a; !duelo a b = a x b.
+  let pair = names;
+  if (names.length === 0) {
+    const rival = pickDuelOpponent(nick);
+    if (!rival) {
+      console.log(`[Duelo] ${nick} pediu duelo aleatório, mas não há com quem sortear.`);
+      return;
+    }
+    pair = [nick, rival];
+  } else if (names.length === 1) {
+    pair = [nick, names[0]];
+  }
+  const [first, second] = pair;
   if (first.toLowerCase() === second.toLowerCase()) return;
 
-  if (!running) return;
   const who = String(nick).toLowerCase();
   if (queue.length >= QUEUE_MAX) {
     console.log(`[Duelo] Fila cheia, ignorado: ${nick} pediu ${first} x ${second}`);
@@ -224,6 +298,7 @@ export function startDuels() {
 }
 
 export function stopDuels() {
+  stopAutoDuels();
   running = false;
   showing = false;
   queue.length = 0;

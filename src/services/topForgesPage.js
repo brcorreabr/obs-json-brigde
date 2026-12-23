@@ -1,4 +1,5 @@
 import { RS_CLEAN_FONT_FACE, RS_CLEAN_FAMILY } from './overlayFont.js';
+import { config } from '../config/env.js';
 
 const makeTopPage = ({ title, json, column, empty }) => `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -48,7 +49,7 @@ ${RS_CLEAN_FONT_FACE}
 </div>
 <script>
   const ROWS = 5;
-  const POLL_MS = 2000;
+  const POLL_MS = ${config.tuning.poll.topForges};
   const PAGE_MS = 15000;
   const COLORS = {
     comum: '#c9c5d8', incomum: '#6be08a', raro: '#58a8ff', epico: '#c77dff', lendario: '#ffb62e',

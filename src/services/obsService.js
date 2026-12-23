@@ -1,11 +1,41 @@
+import fs from 'node:fs';
 import OBSWebSocket from 'obs-websocket-js';
 import { config, maskUrl } from '../config/env.js';
 
 const RESOURCE_NOT_FOUND = 600;
 const FADE_FILTER = 'Bridge Fade';
-const FADE_FRAME_MS = 33;
+const FADE_FRAME_MS = config.tuning.fadeFrameMs;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Layout predefinido (src/config/obs-layout.json, gerado por npm run layout:importar):
+// posição, tamanho, ordem e visibilidade por papel da fonte. Vale só para itens que a
+// bridge cria do zero; o que já existe no OBS (e foi ajustado à mão) não é tocado.
+function loadLayout() {
+  const file = config.obs.layoutFile;
+  if (!file) return null;
+  try {
+    const layout = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return layout?.sources ? layout : null;
+  } catch (error) {
+    console.warn(`[OBS Service] Layout predefinido ignorado (${file}): ${error.message}`);
+    return null;
+  }
+}
+
+// Nome da fonte (configurável no .env) -> papel usado no arquivo de layout.
+function layoutRoles() {
+  const o = config.obs;
+  const pairs = [
+    ['rift', o.riftSource?.name], ['personagem', o.characterSource?.name], ['top10', o.top10Source?.name],
+    ['forja', o.forgeSource?.name], ['drop', o.dropSource?.name], ['topForjas', o.topForgesSource?.name],
+    ['topDrops', o.topDropsSource?.name], ['forjasLive', o.liveTotalsSource?.name],
+    ['duelo', o.duelSource?.name], ['spotify', o.spotifySource?.name], ['zonaInfo', o.zoneInfoSource?.name],
+    ['cenaZonas', o.zoneGroup], ['cenaForja', o.forgeGroup], ['cenaDrop', o.dropGroup],
+    ...(o.zoneSources ?? []).map(({ name }) => ['zona', name]),
+  ];
+  return new Map(pairs.filter(([, name]) => name).map(([role, name]) => [name, role]));
+}
 
 class OBSService {
   constructor() {
@@ -19,6 +49,11 @@ class OBSService {
     this.currentCharacter = '';
     this.hasFadeFilter = false;
     this.currentZone = '';
+    this.layout = null;
+    this.layoutRoles = new Map();
+    this.layoutScale = { x: 1, y: 1 };
+    this.watchedZoneFiles = new Map();
+    this.zoneReloadTimers = new Map();
 
     this.obs.on('ConnectionClosed', () => {
       const wasConnected = this.isConnected;
@@ -55,6 +90,7 @@ class OBSService {
       await this.obs.connect(config.obs.url, config.obs.password);
       this.isConnected = true;
       console.log('[OBS Service] Conectado ao OBS Studio com sucesso.');
+      await this.loadLayout();
       await this.ensureScene();
       await this.ensureRiftSource();
       await this.ensureCharacterSource();
@@ -76,6 +112,7 @@ class OBSService {
     this.isStopping = true;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    this.unwatchZoneFiles();
     if (this.isConnected) {
       await this.obs.disconnect();
     }
@@ -95,7 +132,7 @@ class OBSService {
     const source = config.obs.riftSource;
     if (!source) return;
     const { name, url, width, height } = source;
-    await this.ensureBrowserSource(name, { url, width, height }, { refresh: true });
+    await this.ensureBrowserSource(name, { url, width, height }, { refresh: 'ifChanged' });
   }
 
   async ensureCharacterSource() {
@@ -141,6 +178,7 @@ class OBSService {
       [config.obs.liveTotalsSource, config.obs.forgeGroup, 'forja'],
       [config.obs.duelSource, null, 'duelo'],
       [config.obs.spotifySource, null, 'spotify'],
+      [config.obs.zoneInfoSource, null, 'zona'],
     ];
     for (const [source, group, label] of pages) {
       if (!source) continue;
@@ -165,6 +203,46 @@ class OBSService {
         inputKind: 'ffmpeg_source', enabled: false, toBack: true, sceneName: this.zoneScene,
       });
     }
+    this.watchZoneFiles(sources);
+  }
+
+  // O OBS não percebe quando o vídeo é sobrescrito no disco: ao mudar a data ou o
+  // tamanho do arquivo, a fonte é recarregada (caminho apagado e reposto, o que obriga
+  // o OBS a reabrir o arquivo). Só vale para arquivos que a bridge enxerga.
+  watchZoneFiles(sources) {
+    for (const { name, file } of sources) {
+      if (!file || this.watchedZoneFiles.has(file)) continue;
+      const listener = (curr, prev) => {
+        if (!curr.mtimeMs || (curr.mtimeMs === prev.mtimeMs && curr.size === prev.size)) return;
+        clearTimeout(this.zoneReloadTimers.get(name));
+        // Espera o arquivo parar de mudar (gravação em andamento) antes de recarregar.
+        this.zoneReloadTimers.set(name, setTimeout(() => {
+          this.zoneReloadTimers.delete(name);
+          this.reloadZoneSource(name, file);
+        }, 3000));
+      };
+      fs.watchFile(file, { interval: 2000 }, listener);
+      this.watchedZoneFiles.set(file, listener);
+    }
+  }
+
+  unwatchZoneFiles() {
+    for (const [file, listener] of this.watchedZoneFiles) fs.unwatchFile(file, listener);
+    this.watchedZoneFiles.clear();
+    for (const timer of this.zoneReloadTimers.values()) clearTimeout(timer);
+    this.zoneReloadTimers.clear();
+  }
+
+  async reloadZoneSource(name, file) {
+    if (!this.isConnected) return;
+    try {
+      await this.obs.call('SetInputSettings', { inputName: name, inputSettings: { local_file: '' } });
+      await sleep(300);
+      await this.obs.call('SetInputSettings', { inputName: name, inputSettings: { local_file: file, looping: true } });
+      console.log(`[OBS Service] Vídeo alterado no disco; fonte "${name}" recarregada.`);
+    } catch (error) {
+      console.error(`[OBS Service] Não foi possível recarregar a fonte "${name}": ${error.message}`);
+    }
   }
 
   async resolveContainer(name, label, { toBack = false } = {}) {
@@ -185,8 +263,10 @@ class OBSService {
       console.log(`[OBS Service] Cena "${name}" criada para as fontes de ${label}.`);
     }
     if (!await this.hasSceneItem(main, name)) {
-      const { sceneItemId } = await this.obs.call('CreateSceneItem', { sceneName: main, sourceName: name });
-      if (toBack) await this.obs.call('SetSceneItemIndex', { sceneName: main, sceneItemId, sceneItemIndex: 0 });
+      const { sceneItemId } = await this.obs.call('CreateSceneItem', {
+        sceneName: main, sourceName: name, sceneItemEnabled: this.layoutFor(name)?.enabled ?? true,
+      });
+      await this.placeNewItem(main, sceneItemId, name, {}, toBack);
       console.log(`[OBS Service] Cena "${name}" adicionada como fonte em "${main}".`);
     }
     return { sceneName: name, group: null };
@@ -287,9 +367,9 @@ class OBSService {
           inputName: name,
           inputKind,
           inputSettings: settings,
-          sceneItemEnabled: enabled,
+          sceneItemEnabled: this.layoutFor(name)?.enabled ?? enabled,
         });
-        if (toBack) await this.obs.call('SetSceneItemIndex', { sceneName, sceneItemId, sceneItemIndex: 0 });
+        await this.placeNewItem(sceneName, sceneItemId, name, settings, toBack);
         const where = settings.url ? `: ${maskUrl(settings.url)}` : settings.local_file ? `: ${settings.local_file}` : '';
         console.log(`[OBS Service] Fonte "${name}" criada na cena "${sceneName}"${where}`);
         if (group) this.warnGroup(name, group);
@@ -309,15 +389,17 @@ class OBSService {
         const what = changed.url ? `: ${maskUrl(changed.url)}` : ` (${Object.keys(changed).join(', ')})`;
         console.log(`[OBS Service] Fonte "${name}" atualizada${what}`);
       }
-      if (refresh) {
+      if (refresh === true || (refresh === 'ifChanged' && Object.keys(changed).length > 0)) {
         await this.obs.call('PressInputPropertiesButton', { inputName: name, propertyName: 'refreshnocache' });
       }
 
       if (group && await this.hasSceneItem(group, name)) return true;
 
       if (!await this.hasSceneItem(sceneName, name)) {
-        const { sceneItemId } = await this.obs.call('CreateSceneItem', { sceneName, sourceName: name, sceneItemEnabled: enabled });
-        if (toBack) await this.obs.call('SetSceneItemIndex', { sceneName, sceneItemId, sceneItemIndex: 0 });
+        const { sceneItemId } = await this.obs.call('CreateSceneItem', {
+          sceneName, sourceName: name, sceneItemEnabled: this.layoutFor(name)?.enabled ?? enabled,
+        });
+        await this.placeNewItem(sceneName, sceneItemId, name, settings, toBack);
         console.log(`[OBS Service] Fonte "${name}" adicionada a "${sceneName}".`);
       }
       if (sceneName !== config.obs.sceneName && await this.hasSceneItem(config.obs.sceneName, name)) {
@@ -357,6 +439,88 @@ class OBSService {
       console.error(`[OBS Service] Erro ao trocar o personagem em "${source.name}": ${error.message}`);
       if (animate && this.isConnected) await this.setOpacity(source.name, 1).catch(() => {});
       return false;
+    }
+  }
+
+  async loadLayout() {
+    this.layout = loadLayout();
+    this.layoutRoles = layoutRoles();
+    this.layoutScale = { x: 1, y: 1 };
+    if (!this.layout) return;
+    // O layout foi feito numa tela (ex.: 1920x1080); noutra resolução, posições e tamanhos
+    // são proporcionais à resolução base do OBS.
+    try {
+      const { baseWidth, baseHeight } = await this.obs.call('GetVideoSettings');
+      const canvas = this.layout.canvas ?? {};
+      if (canvas.width > 0 && canvas.height > 0 && baseWidth > 0 && baseHeight > 0) {
+        this.layoutScale = { x: baseWidth / canvas.width, y: baseHeight / canvas.height };
+      }
+    } catch (error) {
+      console.warn(`[OBS Service] Resolução do OBS indisponível, layout em ${this.layout.canvas?.width}x${this.layout.canvas?.height}: ${error.message}`);
+    }
+  }
+
+  layoutFor(name) {
+    const role = this.layoutRoles.get(name);
+    return role ? this.layout?.sources?.[role] ?? null : null;
+  }
+
+  // Item recém-criado: aplica o layout predefinido (se houver) ou só manda para o fundo.
+  async placeNewItem(sceneName, sceneItemId, name, settings, toBack) {
+    const entry = this.layoutFor(name);
+    if (toBack && entry?.order === undefined) {
+      await this.obs.call('SetSceneItemIndex', { sceneName, sceneItemId, sceneItemIndex: 0 });
+    }
+    if (entry) await this.applyLayout(sceneName, sceneItemId, name, entry, settings);
+  }
+
+  async applyLayout(sceneName, sceneItemId, name, entry, settings = {}) {
+    const { x: fx, y: fy } = this.layoutScale;
+    try {
+      const transform = { positionX: entry.x * fx, positionY: entry.y * fy };
+      if (entry.width > 0 && entry.height > 0 && settings.width > 0 && settings.height > 0) {
+        // Tamanho final na tela, mesmo se a largura/altura da fonte mudar no .env.
+        transform.scaleX = (entry.width * fx) / settings.width;
+        transform.scaleY = (entry.height * fy) / settings.height;
+      } else {
+        transform.scaleX = entry.scaleX ?? 1;
+        transform.scaleY = entry.scaleY ?? 1;
+      }
+      if (entry.alignment !== undefined) transform.alignment = entry.alignment;
+      if (entry.rotation) transform.rotation = entry.rotation;
+      if (entry.bounds) {
+        transform.boundsType = entry.bounds.type;
+        transform.boundsWidth = Math.max(1, entry.bounds.width * fx);
+        transform.boundsHeight = Math.max(1, entry.bounds.height * fy);
+        transform.boundsAlignment = entry.bounds.alignment ?? 0;
+      }
+      if (entry.crop) {
+        transform.cropLeft = entry.crop.left ?? 0;
+        transform.cropTop = entry.crop.top ?? 0;
+        transform.cropRight = entry.crop.right ?? 0;
+        transform.cropBottom = entry.crop.bottom ?? 0;
+      }
+      await this.obs.call('SetSceneItemTransform', { sceneName, sceneItemId, sceneItemTransform: transform });
+      if (entry.order !== undefined) await this.placeByOrder(sceneName, sceneItemId, entry);
+      console.log(`[OBS Service] Posição predefinida aplicada em "${name}".`);
+    } catch (error) {
+      console.warn(`[OBS Service] Não foi possível aplicar a posição predefinida em "${name}": ${error.message}`);
+    }
+  }
+
+  // Põe o item logo abaixo da fonte da bridge que fica acima dele no layout; sem nenhuma,
+  // ele continua no topo (onde o OBS cria).
+  async placeByOrder(sceneName, sceneItemId, entry) {
+    const { sceneItems } = await this.obs.call('GetSceneItemList', { sceneName });
+    let target = null;
+    for (const item of sceneItems) {
+      if (item.sceneItemId === sceneItemId) continue;
+      const other = this.layoutFor(item.sourceName);
+      if (other?.scene !== entry.scene || other.order === undefined || other.order <= entry.order) continue;
+      if (target === null || item.sceneItemIndex < target) target = item.sceneItemIndex;
+    }
+    if (target !== null) {
+      await this.obs.call('SetSceneItemIndex', { sceneName, sceneItemId, sceneItemIndex: target });
     }
   }
 
@@ -402,6 +566,15 @@ class OBSService {
 
     if (zoneOk) this.lastPayloadHash = currentHash;
     console.log('[OBS Service] Estado sincronizado:', data);
+  }
+
+  /** Encerra a transmissão (!stoplive). Devolve false se o OBS não estava transmitindo. */
+  async stopStream() {
+    if (!this.isConnected) throw new Error('bridge sem conexão com o OBS');
+    const { outputActive } = await this.obs.call('GetStreamStatus');
+    if (!outputActive) return false;
+    await this.obs.call('StopStream');
+    return true;
   }
 }
 

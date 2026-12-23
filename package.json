@@ -4,7 +4,14 @@
   "description": "",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/supervisor.js",
+    "bridge": "node src/index.js",
+    "offstream": "node src/supervisor.js --offstream",
+    "layout:importar": "node tools/importarLayout.js",
+    "streamers:listar": "node tools/listarStreamers.js",
+    "itens:baixar": "node tools/baixarItens.js",
+    "sets:calcular": "node tools/calcularSets.js",
+    "telegraph:publicar": "node tools/publicarTelegraph.js"
   },
   "keywords": [],
   "author": "",
@@ -14,8 +21,10 @@
     "node": ">=26.15.0"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@seald-io/nedb": "^4.1.2",
     "dotenv": "^18.0.10",
-    "obs-websocket-js": "^5.0.8"
+    "obs-websocket-js": "^5.0.8",
+    "upng-js": "^2.1.0"
   }
 }

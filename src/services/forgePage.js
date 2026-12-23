@@ -1,4 +1,5 @@
 import { RS_CLEAN_FONT_FACE, RS_CLEAN_FAMILY } from './overlayFont.js';
+import { config } from '../config/env.js';
 
 const FACE_HEIGHT = 154;
 
@@ -49,9 +50,9 @@ ${RS_CLEAN_FONT_FACE}
 </div>
 <script>
   const RADIUS = ${FACE_HEIGHT / 2};
-  const SHOW_MS = 8000;
-  const ROTATE_MS = 5000;
-  const MAX_FORGES = 10;
+  const SHOW_MS = ${config.tuning.forge.showMs};
+  const ROTATE_MS = ${config.tuning.forge.rotateMs};
+  const MAX_FORGES = ${config.tuning.forge.maxShown};
   const COLORS = {
     comum: '#c9c5d8', incomum: '#6be08a', raro: '#58a8ff', epico: '#c77dff', lendario: '#ffb62e',
     evento: '#ff7a1a', imortal: '#ff2d3d', arcano: '#eb34b1', celestial: '#8fd3ff',
@@ -176,7 +177,7 @@ ${RS_CLEAN_FONT_FACE}
         }
       }
     } catch {}
-    setTimeout(poll, 1000);
+    setTimeout(poll, ${config.tuning.poll.forge});
   }
   poll();
 </script>

@@ -3,7 +3,7 @@
 Serviço em Node.js que lê o estado do overlay RiftStream (ou de qualquer API JSON)
 e controla o OBS Studio pelo obs-websocket v5: fonte do overlay, personagem do
 top 10, tabela do top 10, alertas de forja e drop, rankings da live, duelos e o
-vídeo de fundo de cada zona.
+vídeo de fundo de cada zona e dos eventos.
 
 Ao conectar no OBS, a bridge **cria ou corrige sozinha** a cena e as fontes
 configuradas no `.env`, incluindo as cenas que agrupam as fontes (veja
@@ -111,6 +111,32 @@ Na primeira execução, o log mostra a cena e cada fonte sendo criadas. Para
 encerrar, aperte `Ctrl+C`. Se o OBS estiver fechado, a bridge tenta reconectar a
 cada 5 s.
 
+### Página admin
+
+O `npm start` também abre uma página para editar todas as variáveis do `.env`
+sem mexer no terminal: <http://127.0.0.1:8790> (porta em `ADMIN_PORT`).
+
+- **Salvar e aplicar** grava o `.env` (a versão anterior fica em `.env.bak`) e
+  reinicia só a bridge, em 1 a 2 s. A página continua no ar e o OBS recarrega
+  as fontes ao reconectar.
+- Campo vazio comenta a variável no `.env` (volta ao valor padrão).
+- Senhas e tokens aparecem ocultos; o botão **mostrar** revela.
+- `RAID_RARIDADES` vira um seletor com cada raridade na sua cor (botões
+  **todas**, **nenhuma** e **padrão**); as cores `COR_*` têm um seletor de cor.
+- Ajustes finos (duelo, forja, live, fade, intervalos de atualização dos
+  overlays) ficam no fim do `.env.example`, comentados com o valor padrão.
+- Os logs da bridge aparecem no fim da página. Se ela cair logo ao iniciar
+  (configuração inválida), fica parada até você corrigir e salvar de novo.
+- Por padrão a página só aceita acesso da própria máquina (127.0.0.1).
+- Para abrir do celular: `ADMIN_REDE=on` e `ADMIN_SENHA` (8+ caracteres) no `.env`,
+  reinicie e libere a porta no firewall do Windows (rede marcada como "Privada"):
+  `New-NetFirewallRule -DisplayName "OBS Bridge Admin" -Direction Inbound -Protocol TCP -LocalPort 8790 -Action Allow -Profile Private -RemoteAddress LocalSubnet`
+  (PowerShell como administrador). No celular, abra `http://IP-DO-PC:8790` e digite a senha;
+  o login dura 30 dias. Do próprio PC continua sem senha.
+- Mudar `ADMIN_PORT`, `ADMIN_REDE` ou `ADMIN_SENHA` só vale depois de reiniciar o `npm start`.
+
+Para rodar só a bridge, sem a página admin: `npm run bridge`.
+
 ## O que é criado no OBS
 
 A cada conexão (inclusive depois de reabrir o OBS), a bridge:
@@ -129,6 +155,7 @@ A cada conexão (inclusive depois de reabrir o OBS), a bridge:
 | `OBS_FONTE_FORJA` / `OBS_FONTE_DROP` | alertas de forja e drop | navegador 800x200 |
 | `OBS_FONTE_TOP_FORJAS` / `OBS_FONTE_TOP_DROPS` | rankings da live | navegador 560x360 |
 | `OBS_FONTE_FORJAS_LIVE` | totais de forja da live | navegador 480x360 |
+| `OBS_FONTE_ZONA_INFO` | painel da zona (zona-onda, ondas, heróis vivos; mostra o evento especial ou a raid quando houver) | navegador 560x230 |
 | `OBS_FONTE_DUELO` | duelos do chat | navegador 520x250 |
 | `OBS_FONTE_SPOTIFY` | música tocando no Spotify, com capa | navegador 600x160 |
 | `OBS_ZONA_PREFIXO` | um vídeo de fundo por zona | mídia |
@@ -179,6 +206,27 @@ cena aninhada.
 - Para deixar uma fonte direto na cena principal, use o nome da cena principal
   na variável (ex.: `OBS_DROP_GRUPO=Cena Principal`).
 
+### Posição e tamanho predefinidos
+
+Quando a bridge cria uma fonte ou cena **do zero**, ela já a coloca na posição,
+no tamanho, na ordem (quem fica na frente) e com a visibilidade guardados em
+`src/config/obs-layout.json`. Fontes que já existem no OBS não são mexidas, então
+os seus ajustes manuais continuam valendo.
+
+- O layout foi feito em 1920x1080; se a resolução base do OBS for outra, posições
+  e tamanhos são proporcionais.
+- Para gerar o arquivo de novo a partir das suas cenas: no OBS, **Coleção de
+  cenas > Exportar**, depois
+
+  ```powershell
+  npm run layout:importar -- "caminho/do/export.json"
+  ```
+
+  Só posição, tamanho, ordem e visibilidade são gravados (nada de URLs ou
+  chaves). O export do OBS contém a URL do overlay com a chave: não versione
+  esse arquivo.
+- `OBS_LAYOUT_ARQUIVO` aponta para outro arquivo; `nenhum` desliga o recurso.
+
 ## Rede e segurança
 
 - O proxy escuta só em `127.0.0.1` por padrão: nada fica exposto na rede.
@@ -208,12 +256,16 @@ npm install -g pm2
 Iniciar (na pasta do projeto):
 
 ```powershell
-pm2 start src/index.js --name obs-json-bridge --time
+pm2 start src/supervisor.js --name obs-json-bridge --time
 ```
 
 ```powershell
 pm2 save
 ```
+
+Com o PM2 a página admin continua em <http://127.0.0.1:8790>: mudanças
+salvas lá não precisam de `pm2 restart`. Se o processo foi registrado antes
+com `src/index.js`, rode `pm2 delete obs-json-bridge` e inicie de novo.
 
 O `--time` põe data e hora em cada linha do log. Se o processo já estava
 registrado sem ele, rode `pm2 delete obs-json-bridge` e inicie de novo.
@@ -222,7 +274,7 @@ registrado sem ele, rode `pm2 delete obs-json-bridge` e inicie de novo.
 | --- | --- |
 | Ver status | `pm2 status` |
 | Ver logs ao vivo | `pm2 logs obs-json-bridge` |
-| Reiniciar (depois de mudar o `.env`) | `pm2 restart obs-json-bridge` |
+| Reiniciar tudo (admin + bridge) | `pm2 restart obs-json-bridge` |
 | Parar | `pm2 stop obs-json-bridge` |
 | Remover da lista do PM2 | `pm2 delete obs-json-bridge` |
 | Encerrar o PM2 por completo | `pm2 kill` |
@@ -250,6 +302,23 @@ abririam duas sessões no RiftStream, que aceita só uma por key.
   B (+N na fila)") e, abaixo de cada lutador, vitórias, derrotas e a sequência
   atual (`5V · 2D · SEQ 3`). Cada duelo soma vitória ou derrota no
   `data/players.db` e atualiza a sequência e a melhor sequência.
+  `!duelo` sozinho sorteia um adversário (quem está no jogo; se ninguém estiver,
+  alguém com perfil salvo), `!duelo <conta>` é você contra ela e
+  `!duelo <conta> <conta>` coloca as duas para lutar.
+- **Duelo automático**: a cada `DUELO_AUTO_INTERVALO_MIN` minutos (padrão 30)
+  a 1ª conta de `TWITCH_AUTO_TOKENS` manda `!duelo <conta> <conta>` com dois
+  jogadores sorteados entre quem está no jogo. Pula se houver menos de 2;
+  `0` ou `off` desliga.
+- **Últimas runs**: `/__bridge/runs` (sugestão: Navegador de 660x330) mostra um
+  gráfico de linha com as 15 últimas runs. Cada ponto é a rodada em que a run
+  acabou: `12-6` vira 12,6 (rodada + onda/10). Também mostra a média e o recorde.
+  O fim da run vem do relatório de wipe que o overlay do RiftStream envia pela
+  bridge. Se ele faltar, vale o momento em que a rodada volta para trás. As runs
+  ficam em `data/ultimas-runs.json` (até 50) e só são contadas enquanto o
+  overlay do OBS passa pela bridge. Quando ainda não há nenhuma run salva, a
+  bridge começa com as 10 últimas runs do histórico público do canal no
+  RiftStream (`/api/ranking/channel/<canal>`), tentando de novo a cada 5 min
+  se a consulta falhar.
 - **Top 10**: alterna entre o top de jogadores e o top de duelos (quando já
   houver duelos).
 - **Mensagem automática no chat**: com `TWITCH_AUTO_TOKENS` (tokens OAuth com
@@ -262,6 +331,34 @@ abririam duas sessões no RiftStream, que aceita só uma por key.
   sozinho no twitchtokengenerator.com e os novos ficam em `data/auto-chat.json`;
   trocar os tokens no `.env` descarta os gravados daquela conta. Sem refresh
   token, um token expirado gera aviso no log e a conta é pulada.
+- **Boas-vindas a quem chega**: quando alguém manda a primeira mensagem da vida
+  no chat (tag `first-msg` da Twitch), a 1ª conta de `TWITCH_AUTO_TOKENS` manda
+  `TWITCH_BOAS_VINDAS` (padrão: o convite para o RiftStream com `$jogar` e o link
+  do personagem). Se outra pessoa nova chegar dentro de
+  `TWITCH_BOAS_VINDAS_INTERVALO_MIN` minutos (padrão 5), a mensagem não se repete.
+  `TWITCH_BOAS_VINDAS=off` desliga.
+- **Aviso de personagem que não apareceu**: quando alguém manda `$jogar`, a bridge guarda a
+  hora da mensagem e procura a pessoa na lista `now` da API do RiftStream
+  (`/api/ranking/channel/<canal>`). Se não estiver lá, tenta de novo `TWITCH_VIVO_TENTATIVAS`
+  vezes (padrão 3), a cada `TWITCH_VIVO_TENTATIVA_S` segundos (padrão 3). Se ainda não
+  aparecer, espera completar `TWITCH_VIVO_ESPERA_S` segundos desde a mensagem (padrão 15),
+  confere uma última vez e a conta de `TWITCH_VIVO_CONTA` responde `TWITCH_VIVO_MENSAGEM`
+  (`{nick}` vira o nome). Com o jogo offline ou a API fora do ar, não avisa. Para a mesma
+  pessoa, no máximo uma vez a cada `TWITCH_VIVO_INTERVALO_S` segundos (padrão 60). As nossas
+  próprias contas (auto-chat, a que avisa e as de `RAID_JOGAR_CONTAS`) são ignoradas.
+  `TWITCH_VIVO_MENSAGEM=off` desliga.
+- **`!stoplive`**: encerra a transmissão no OBS. Só funciona para a conta de `TWITCH_CANAL`
+  (com o selo de streamer); de qualquer outra pessoa, mesmo mod, o comando é ignorado. A conta de
+  `RECOMENDACAO_CONTA_RESPOSTA` confirma no chat; se o OBS já não estiver transmitindo, avisa.
+- **Respostas a perguntas sobre o jogo**: mensagens com jeito de pergunta ("?", "como", "o que",
+  "qual"...) que citam um assunto do jogo ou um comando (!duelo, !recomendacao, $jogar, $up,
+  raid, forja, FC, chefe, eventos...) recebem a resposta pronta do assunto, enviada pela conta de
+  `FAQ_CHAT_CONTA` (padrão botchedaro). Perguntas sobre outros assuntos são ignoradas. Os
+  assuntos e textos ficam em `src/config/chatFaq.js` (vale o primeiro assunto que casar). Para
+  não virar spam: uma resposta a cada `FAQ_CHAT_INTERVALO_S` segundos (padrão 15), o mesmo
+  assunto só depois de `FAQ_CHAT_ASSUNTO_MIN` minutos (padrão 3) e a mesma pessoa só depois de
+  `FAQ_CHAT_PESSOA_MIN` minutos (padrão 1). As nossas contas automáticas são ignoradas.
+  `FAQ_CHAT=off` desliga.
 
 ## Aviso de raid do Discord no chat
 
@@ -319,6 +416,14 @@ também avisa no chat, e o envio fica registrado no log:
 A notificação traz só o texto de
 cima da mensagem; o cartão com o `$raid` não aparece nela.
 
+**Entrada automática na raid:** quando chega o casulo, a bridge lê o texto da
+janela do Discord pelo UI Automation do Windows (`src/services/discordWindow.ps1`,
+só leitura), acha `$raid <código>` e "na live de <canal>" e **todas** as contas de
+`TWITCH_AUTO_TOKENS` mandam `$raid <código>` no chat dessa live (uma vez por código;
+o aviso do casulo no seu chat continua sem código). Para isso a janela do Discord
+precisa estar aberta no canal `eventos` e **não minimizada** (pode ficar atrás de
+outras janelas).
+
 Para funcionar: o app do Discord para desktop aberto no PC (pode ficar minimizado
 ou na bandeja; o Discord no navegador não serve), notificações do Windows ligadas, sem "Não perturbe", e os canais com
 **Configurações de notificação → Todas as mensagens**. A notificação só é gerada
@@ -329,13 +434,18 @@ quando a janela do Discord não está em foco.
 DISCORD_NOTIF_CANAIS=eventos,chat-geral
 DISCORD_NOTIF_LOG=logs/discord-notificacoes.log
 DISCORD_CASULO_AVISO=UM CASULO SE ROMPEU no Discord da RiftStream! Corre lá pro evento!
+# entrada automática na raid (padrões abaixo; DISCORD_RAID_ENTRAR=off desliga)
+DISCORD_RAID_ENTRAR=$raid {codigo}
+DISCORD_RAID_ENTRAR_CANAL=        # vazio = chat da live que chamou a raid
+DISCORD_RAID_LEITURA_S=60
 ```
 
 ## Vídeos de fundo das zonas
 
 A bridge cria uma fonte de mídia `<prefixo>-<zona>` por zona (ruinas, cavernas,
-cripta, fornalha, pantano, recife, galaxia, circo, cidade, dojo). Só a da
-zona atual fica visível.
+cripta, fornalha, pantano, recife, galaxia, circo, cidade, dojo, biblioteca). Só a
+da zona atual fica visível. A zona N do RiftStream usa a N-ª da lista (a 11 é a
+biblioteca), em ciclo.
 
 Os vídeos já vêm com o projeto, em `media/<zona>.mp4` (pixel art em 1200x672,
 loop de 16 s). O `.env.example` já aponta para eles:
@@ -352,8 +462,30 @@ de pasta, nada precisa ser alterado.
 O caminho relativo é completado no PC da bridge. Se o OBS roda em outro PC, copie a
 pasta `media` para lá e use o caminho absoluto daquele PC.
 
+Ao sobrescrever um vídeo no disco, a bridge recarrega a fonte no OBS sozinha (em até
+~5 s); não precisa reiniciar nada. Isso só funciona quando o arquivo está no PC da
+bridge.
+
 Para usar outro vídeo numa zona, defina `OBS_ZONA_VIDEO_<ZONA>` (aceita as mesmas
 formas; ex.: `OBS_ZONA_VIDEO_DOJO=/media/outro-dojo.mp4` ou `D:/videos/dojo.mp4`).
+
+### Fundos de evento
+
+Durante um evento do RiftStream o fundo da zona é trocado pelo vídeo do evento.
+A bridge lê o campo `event` do estado do overlay e, enquanto ele estiver
+presente, mostra a fonte do evento no lugar da fonte da zona. Quando o evento
+sai do estado, o fundo da zona volta sozinho. A raid tem prioridade sobre o
+evento.
+
+| Evento (`event`) | Fonte | Vídeo |
+| --- | --- | --- |
+| `goldmeteor` (Meteoro de Ouro · "Quebrem a pedra!") | `<prefixo>-meteoro` | `media/meteoro.mp4` |
+
+O vídeo é só o cenário, porque o overlay já desenha o meteoro e os heróis. Ele
+segue as mesmas regras das zonas: fica em `OBS_ZONA_PASTA` e pode ser trocado com
+`OBS_ZONA_VIDEO_METEORO`. Para incluir outro evento, adicione uma entrada em
+`EVENT_ZONES` (`src/config/zones.js`) com o `slug` do vídeo e a chave do evento
+em `event`, e coloque `media/<slug>.mp4`.
 
 Para regerar os vídeos (Python com numpy e Pillow, mais o ffmpeg):
 
@@ -369,7 +501,7 @@ python zonas.py <caminho-do-ffmpeg> <pasta> --preview         # só quadros PNG
 ```
 src/
   config/env.js                 variáveis de ambiente e validação
-  config/zones.js               lista de zonas
+  config/zones.js               lista de zonas e de fundos de evento
   services/jsonService.js       leitura do JSON / overlay
   services/obsService.js        conexão, criação de cena/fontes e comandos do OBS
   services/riftProxy.js         proxy local do overlay e páginas /__bridge/*
@@ -379,7 +511,9 @@ src/
   services/playerStore.js       banco de jogadores (data/players.db)
   services/characterRotator.js  rotação do personagem do top 10
   services/*Page.js             páginas servidas às fontes de navegador
-  index.js                      ponto de entrada
+  admin/                        página admin e leitura/escrita do .env
+  supervisor.js                 npm start: página admin + roda/reinicia a bridge
+  index.js                      ponto de entrada da bridge (npm run bridge)
 media/                          vídeos de fundo
 data/                           dados gerados em execução (não versionar)
 ```

@@ -1,0 +1,138 @@
+{
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "sources": {
+    "cenaZonas": {
+      "scene": "principal",
+      "order": 1,
+      "enabled": true,
+      "x": 0,
+      "y": -61,
+      "scaleX": 1,
+      "scaleY": 1
+    },
+    "rift": {
+      "scene": "principal",
+      "order": 2,
+      "enabled": true,
+      "x": 0,
+      "y": 612,
+      "width": 1920,
+      "height": 480
+    },
+    "spotify": {
+      "scene": "principal",
+      "order": 3,
+      "enabled": true,
+      "x": 723.5,
+      "y": 0,
+      "width": 523,
+      "height": 139
+    },
+    "top10": {
+      "scene": "principal",
+      "order": 4,
+      "enabled": true,
+      "x": 12,
+      "y": 381,
+      "width": 394,
+      "height": 310
+    },
+    "personagem": {
+      "scene": "principal",
+      "order": 5,
+      "enabled": true,
+      "x": 12,
+      "y": 12,
+      "width": 394,
+      "height": 369
+    },
+    "cenaForja": {
+      "scene": "principal",
+      "order": 6,
+      "enabled": true,
+      "x": 0,
+      "y": 0,
+      "scaleX": 1,
+      "scaleY": 1
+    },
+    "cenaDrop": {
+      "scene": "principal",
+      "order": 7,
+      "enabled": true,
+      "x": 0,
+      "y": 0,
+      "scaleX": 1,
+      "scaleY": 1
+    },
+    "duelo": {
+      "scene": "principal",
+      "order": 8,
+      "enabled": true,
+      "x": 723.5,
+      "y": 232,
+      "width": 503,
+      "height": 242
+    },
+    "zona": {
+      "scene": "zonas",
+      "x": 0,
+      "y": 0,
+      "scaleX": 1,
+      "scaleY": 1,
+      "bounds": {
+        "type": "OBS_BOUNDS_SCALE_INNER",
+        "width": 1920,
+        "height": 1080,
+        "alignment": 0
+      }
+    },
+    "forja": {
+      "scene": "forja",
+      "order": 0,
+      "enabled": true,
+      "x": 1542,
+      "y": 235,
+      "width": 372,
+      "height": 94
+    },
+    "topForjas": {
+      "scene": "forja",
+      "order": 1,
+      "enabled": true,
+      "x": 1546,
+      "y": 12,
+      "width": 364,
+      "height": 234
+    },
+    "forjasLive": {
+      "scene": "forja",
+      "order": 2,
+      "enabled": false,
+      "x": -939,
+      "y": 497,
+      "width": 480,
+      "height": 360
+    },
+    "drop": {
+      "scene": "drop",
+      "order": 0,
+      "enabled": true,
+      "x": 1542,
+      "y": 541,
+      "width": 372,
+      "height": 94
+    },
+    "topDrops": {
+      "scene": "drop",
+      "order": 1,
+      "enabled": true,
+      "x": 1546,
+      "y": 318,
+      "width": 364,
+      "height": 234
+    }
+  }
+}

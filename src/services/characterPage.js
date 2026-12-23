@@ -1,4 +1,5 @@
 import { RS_CLEAN_FONT_FACE, RS_CLEAN_FAMILY } from './overlayFont.js';
+import { config } from '../config/env.js';
 
 const TEXT_OUTLINE = '-2px 0 #000, 2px 0 #000, 0 -2px #000, 0 2px #000, -2px -2px #000, 2px 2px #000, -2px 2px #000, 2px -2px #000';
 
@@ -54,7 +55,7 @@ ${RS_CLEAN_FONT_FACE}
 <div id="forge"><div id="forgeLabel">ÚLTIMA FORJA</div><div id="forgeItem"></div><div id="forgeRarity"></div><div id="forgeInputs"></div></div>
 <script>
   const FRAME_CSS = ${JSON.stringify(FRAME_CSS)};
-  const POLL_MS = 1000;
+  const POLL_MS = ${config.tuning.poll.character};
   const READY_TIMEOUT_MS = 8000;
   const frames = [document.getElementById('f0'), document.getElementById('f1')];
   let front = 0;

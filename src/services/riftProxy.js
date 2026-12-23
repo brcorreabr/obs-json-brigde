@@ -8,10 +8,15 @@ import { LIVE_TOTALS_HTML } from './liveTotalsPage.js';
 import { DUEL_HTML } from './duelPage.js';
 import { TOP_FORGES_HTML, TOP_DROPS_HTML } from './topForgesPage.js';
 import { SPOTIFY_HTML } from './spotifyPage.js';
+import { RUNS_HTML } from './runsPage.js';
+import { ZONE_INFO_HTML } from './zonePage.js';
+import { EVENTS, eventKey, zoneName } from '../config/zones.js';
+import { trackRunReport, trackRunState, runsData, seedRunsIfEmpty } from './runTracker.js';
 import { spotifyData, spotifyLoginUrl, finishSpotifyLogin } from './spotifyService.js';
-import { fetchRiftProfile } from './jsonService.js';
+import { fetchRiftProfile, errorDetail } from './jsonService.js';
 import { abbreviateNumber } from '../utils/format.js';
 import { getPlayer, savePlayer, listPlayers } from './playerStore.js';
+import { createCaverna, dropToCaverna } from './cavernaEvents.js';
 
 const API_PREFIX = '/__api';
 const TOP10_PATH = '/__bridge/top10';
@@ -23,12 +28,23 @@ const DROP_PATH = '/__bridge/drops';
 const TOP_FORGES_PATH = '/__bridge/top-forjas';
 const TOP_DROPS_PATH = '/__bridge/top-drops';
 const SPOTIFY_PATH = '/__bridge/spotify';
-const FORGE_HISTORY = 20;
+const RUNS_PATH = '/__bridge/runs';
+const ZONE_INFO_PATH = '/__bridge/zona';
+const FORGE_HISTORY = config.tuning.forge.history;
 const FORWARD_REQUEST_HEADERS = ['accept', 'content-type', 'authorization', 'x-overlay-key', 'x-overlay-session'];
 const STATE_PATH = /^\/api\/overlay\/([^/]+)\/state$/;
+const REPORT_PATH = /^\/api\/overlay\/([^/]+)\/report$/;
 const UPSTREAM_TIMEOUT_MS = 15000;
 
 let latest = null;
+// Caverna (overlay do editor-de-video): recebe drops, forjas, eventos especiais e raids por WebSocket.
+const caverna = config.caverna ? createCaverna({ ...config.caverna, eventKey }) : null;
+export function cavernaEmit(msg, origem) {
+  caverna?.emit(msg, origem);
+}
+// Último relatório de onda do overlay: quantos heróis lutaram e quantos caíram.
+let lastWaveReport = null;
+const WAVE_REPORT_MAX_AGE_MS = 10 * 60_000;
 
 let bridgeCharacter = null;
 export function setBridgeCharacter(data) {
@@ -75,6 +91,7 @@ export function pushForgeEvent(evt) {
   }
   appendAllForges([entry]);
   addLiveForge(entry);
+  caverna?.emit(dropToCaverna(entry, 'forja'));
 }
 
 const DATA_DIR = new URL('../../data/', import.meta.url);
@@ -126,6 +143,7 @@ export function pushDropEvent(evt) {
   }
   appendDayDrops([entry]);
   addLiveDrop(entry);
+  caverna?.emit(dropToCaverna(entry, 'drop'));
 }
 
 function appendDayDrops(entries) {
@@ -152,7 +170,7 @@ try {
 } catch {}
 
 const LIVE_FILE = new URL('../../data/forjas-live.json', import.meta.url);
-const LIVE_GAP_MS = 6 * 60 * 60 * 1000;
+const LIVE_GAP_MS = config.tuning.liveGapMs;
 const RARITY_ORDER = ['comum', 'incomum', 'raro', 'epico', 'lendario', 'evento', 'imortal', 'arcano', 'celestial'];
 const rarityKey = (rarity) => String(rarity || '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase();
 const rarityRank = (rarity) => RARITY_ORDER.indexOf(rarityKey(rarity));
@@ -392,13 +410,59 @@ function send(res, status, contentType, body) {
   res.end(body);
 }
 
+const isOwnChannel = (segment) => decodeURIComponent(segment).toLowerCase() === config.riftstream.channel.toLowerCase();
+
+function rememberWaveReport(report) {
+  const zone = Math.trunc(Number(report?.zone));
+  const wave = Math.trunc(Number(report?.wave));
+  if (!Number.isFinite(zone) || !Number.isFinite(wave)) return;
+  // No relatório do jogo, characterIds (heroIds no jogo) já são só os heróis VIVOS que lutaram a
+  // onda; os mortos vêm à parte em deadIds. Então os vivos são characterIds, sem descontar nada.
+  const alive = Array.isArray(report.characterIds) ? new Set(report.characterIds).size : null;
+  lastWaveReport = { zone, wave, cleared: report.cleared !== false, at: Date.now(), alive };
+}
+
+function zoneInfoData() {
+  if (!latest) return { status: 'waiting' };
+  const { state, at } = latest;
+  if (Date.now() - at > config.riftProxy.staleAfterMs || !state.live) return { status: 'offline' };
+  const zone = Math.trunc(Number(state.channel?.zone)) || null;
+  const wave = Math.trunc(Number(state.channel?.wave)) || null;
+  const report = lastWaveReport && Date.now() - lastWaveReport.at < WAVE_REPORT_MAX_AGE_MS ? lastWaveReport : null;
+  const key = eventKey(state.event);
+  const known = key ? EVENTS[key] : null;
+  const event = state.raid
+    ? { key: 'raid', text: 'RAID', sub: 'Todos contra o chefe da raid!', color: '#ff6a5a' }
+    : key ? { key, text: known?.text ?? key.toUpperCase(), sub: known?.sub ?? '', color: known?.color ?? '#ffd84a' } : null;
+  return {
+    status: 'live', zone, wave, zoneName: zoneName(zone), event,
+    cleared: Boolean(report && report.zone === zone && report.wave === wave && report.cleared),
+    alive: report?.alive ?? null,
+  };
+}
+
+function captureReport(path, method, status, body) {
+  const match = path.match(REPORT_PATH);
+  if (method !== 'POST' || status >= 400 || !match || !body || !isOwnChannel(match[1])) return;
+  try {
+    const report = JSON.parse(body.toString('utf8'));
+    trackRunReport(report);
+    rememberWaveReport(report);
+  } catch {
+  }
+}
+
 function captureState(path, method, status, buffer) {
   const match = path.match(STATE_PATH);
   if (method !== 'GET' || status !== 200 || !match) return;
-  if (decodeURIComponent(match[1]).toLowerCase() !== config.riftstream.channel.toLowerCase()) return;
+  if (!isOwnChannel(match[1])) return;
   try {
     const state = JSON.parse(buffer.toString('utf8'));
-    if (state && typeof state === 'object') latest = { state, at: Date.now() };
+    if (state && typeof state === 'object') {
+      latest = { state, at: Date.now() };
+      trackRunState(state, latest.at);
+      caverna?.onState(state);
+    }
   } catch {
   }
 }
@@ -411,14 +475,16 @@ async function proxyApi(req, res, url) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
   const hasBody = !['GET', 'HEAD'].includes(req.method);
+  const body = hasBody ? await readBody(req) : undefined;
   const upstream = await fetch(`${config.riftProxy.apiUrl}${path}${url.search}`, {
     method: req.method,
     headers,
-    body: hasBody ? await readBody(req) : undefined,
+    body,
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
   const buffer = Buffer.from(await upstream.arrayBuffer());
   captureState(path, req.method, upstream.status, buffer);
+  captureReport(path, req.method, upstream.status, body);
   send(res, upstream.status, upstream.headers.get('content-type'), buffer);
 }
 
@@ -481,6 +547,7 @@ export function startRiftProxy() {
     if (!allowedHosts.has(hostHeader)) return send(res, 403, 'text/plain', 'Forbidden');
     const url = new URL(req.url, `http://${hostHeader}`);
     try {
+      if (caverna?.handle(req, res, url)) return;
       if (url.pathname === TOP10_PATH) {
         send(res, 200, 'text/html; charset=utf-8', TOP10_HTML);
       } else if (url.pathname === `${TOP10_PATH}.json`) {
@@ -513,6 +580,15 @@ export function startRiftProxy() {
         send(res, 200, 'text/html; charset=utf-8', DROP_HTML);
       } else if (url.pathname === `${DROP_PATH}.json`) {
         send(res, 200, 'application/json; charset=utf-8', JSON.stringify({ boot: forgeBoot, events: dropEvents }));
+      } else if (url.pathname === ZONE_INFO_PATH) {
+        send(res, 200, 'text/html; charset=utf-8', ZONE_INFO_HTML);
+      } else if (url.pathname === `${ZONE_INFO_PATH}.json`) {
+        send(res, 200, 'application/json; charset=utf-8', JSON.stringify(zoneInfoData()));
+      } else if (url.pathname === RUNS_PATH) {
+        send(res, 200, 'text/html; charset=utf-8', RUNS_HTML);
+      } else if (url.pathname === `${RUNS_PATH}.json`) {
+        seedRunsIfEmpty(config.riftProxy.apiUrl, config.riftstream.channel);
+        send(res, 200, 'application/json; charset=utf-8', JSON.stringify(runsData()));
       } else if (url.pathname.startsWith(SPOTIFY_PATH) && config.spotify) {
         await handleSpotify(req, res, url);
       } else if (url.pathname === API_PREFIX ||url.pathname.startsWith(`${API_PREFIX}/`)) {
@@ -525,21 +601,32 @@ export function startRiftProxy() {
         if (!res.headersSent) send(res, error.status, 'text/plain', error.message);
         return;
       }
-      console.error(`[Proxy] Falha em ${req.method} ${maskUrl(url.toString())}: ${error.message}`);
+      console.error(`[Proxy] Falha em ${req.method} ${maskUrl(url.toString())}: ${errorDetail(error)}`);
       if (!res.headersSent) send(res, 502, 'text/plain', 'Bad Gateway');
       else res.end();
     }
   });
 
+  if (caverna) {
+    server.on('upgrade', (req, socket) => {
+      const hostHeader = String(req.headers.host ?? '').toLowerCase();
+      const path = new URL(req.url, 'http://x').pathname;
+      const fonte = allowedHosts.has(hostHeader) ? caverna.isWsPath(path) : null;
+      if (!fonte) { socket.destroy(); return; }
+      caverna.upgrade(req, socket, fonte);
+    });
+  }
+
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => {
       const { channel } = config.riftstream;
+      seedRunsIfEmpty(config.riftProxy.apiUrl, channel);
       if (!isLoopback) {
         console.warn(`[Proxy] Escutando em ${host}:${port} (fora do loopback): outras máquinas da rede alcançam esta porta.`
           + ' Só são atendidos os Hosts permitidos (loopback + RIFTSTREAM_PROXY_ALLOWED_HOSTS).');
       }
-      console.log(`[Proxy] Escutando em ${host}:${port}. Overlay local: http://${publicHost}:${port}/overlay/${encodeURIComponent(channel)}?key=***`);
+      console.log(`[Proxy] Escutando em ${host}:${port}. Overlay local: ${maskUrl(config.obs.riftSource?.url || `http://${publicHost}:${port}/overlay/${encodeURIComponent(channel)}${config.riftstream.search}`)}`);
       resolve(server);
     });
   });

@@ -2,3 +2,8 @@
 node_modules/
 data/
 *.log
+.env.bak
+.env
+
+# Export de cenas do OBS (contém a URL do overlay com a chave)
+dados das cenas.json
